@@ -45,6 +45,13 @@ try {
     if ($m) { $LocalVersion = $m.Matches[0].Groups[1].Value }
 } catch { }
 
+$AutoTuneLib = Join-Path $Utils 'autotune.ps1'
+if (-not (Test-Path -LiteralPath $AutoTuneLib)) {
+    Show-FatalError "Не найден utils\autotune.ps1. Распакуйте архив целиком."
+    exit 1
+}
+. $AutoTuneLib
+
 # ---------------------------------------------------------------- XAML
 $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -78,7 +85,7 @@ $xaml = @'
     <Style x:Key="P5Menu" TargetType="RadioButton">
       <Setter Property="Foreground" Value="#F5F3EE"/>
       <Setter Property="FontFamily" Value="Impact, Arial Black"/>
-      <Setter Property="FontSize" Value="46"/>
+      <Setter Property="FontSize" Value="37"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="HorizontalAlignment" Value="Left"/>
       <Setter Property="GroupName" Value="Nav"/>
@@ -87,7 +94,7 @@ $xaml = @'
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="RadioButton">
-            <Grid Background="Transparent" Height="64">
+            <Grid Background="Transparent" Height="51">
               <Polygon x:Name="Shadow" Points="0.03,0.12 1,0 0.96,1 0,0.88" Stretch="Fill" Fill="#0B0B0B" Opacity="0" Margin="12,9,-14,-7"/>
               <Polygon x:Name="Slab" Points="0.03,0.12 1,0 0.96,1 0,0.88" Stretch="Fill" Fill="#F5F3EE" Opacity="0"/>
               <StackPanel Orientation="Horizontal" Margin="22,0,26,0" VerticalAlignment="Center">
@@ -98,7 +105,7 @@ $xaml = @'
                   <TextBlock x:Name="Front" Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" Foreground="{TemplateBinding Foreground}"/>
                 </Grid>
                 <TextBlock x:Name="Sub" Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" FontFamily="Arial Black" FontSize="11"
-                           Foreground="#0B0B0B" VerticalAlignment="Bottom" Margin="10,0,0,10"/>
+                           Foreground="#0B0B0B" VerticalAlignment="Bottom" Margin="10,0,0,7"/>
               </StackPanel>
             </Grid>
             <ControlTemplate.Triggers>
@@ -194,6 +201,45 @@ $xaml = @'
                 <Setter TargetName="Face" Property="Fill" Value="#0B0B0B"/>
                 <Setter TargetName="Shadow" Property="Opacity" Value="1"/>
                 <Setter TargetName="Cp" Property="TextElement.Foreground" Value="#F5F3EE"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="P5Check" TargetType="CheckBox">
+      <Setter Property="Foreground" Value="#0B0B0B"/>
+      <Setter Property="FontFamily" Value="Arial Black"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="MinWidth" Value="84"/>
+      <Setter Property="Margin" Value="0,4,8,4"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Grid Background="Transparent">
+              <Polygon x:Name="Shadow" Points="0.06,0 1,0 0.94,1 0,1" Stretch="Fill" Fill="#E1121A" Margin="4,4,-4,-4" Opacity="0"/>
+              <Polygon x:Name="Face" Points="0.06,0 1,0 0.94,1 0,1" Stretch="Fill" Fill="Transparent" Stroke="#0B0B0B" StrokeThickness="2"/>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="14,0">
+                <TextBlock x:Name="Mark" Text="✓ " FontFamily="Segoe UI Symbol" FontSize="13" Foreground="#E1121A" Visibility="Collapsed"/>
+                <ContentPresenter x:Name="Cp" TextElement.Foreground="{TemplateBinding Foreground}"/>
+              </StackPanel>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Face" Property="Fill" Value="#22E1121A"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Face" Property="Fill" Value="#0B0B0B"/>
+                <Setter TargetName="Shadow" Property="Opacity" Value="1"/>
+                <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+                <Setter TargetName="Cp" Property="TextElement.Foreground" Value="#F5F3EE"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.4"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -447,20 +493,29 @@ $xaml = @'
           <TextBlock x:Name="LogoSub" Text="DPI BYPASS // DISCORD · YOUTUBE" FontFamily="Arial Black" FontSize="12" Foreground="#F5F3EE"/>
         </Border>
 
-        <StackPanel Margin="0,30,0,0">
+        <StackPanel Margin="0,16,0,0">
           <RadioButton x:Name="NavLaunch" Style="{StaticResource P5Menu}" Content="ЗАПУСК" Tag="01 STRATEGY" Margin="10,0,0,0" IsChecked="True">
             <RadioButton.RenderTransform><RotateTransform Angle="-4"/></RadioButton.RenderTransform>
           </RadioButton>
-          <RadioButton x:Name="NavService" Style="{StaticResource P5Menu}" Content="СЛУЖБА" Tag="02 SERVICE" Margin="34,0,0,0">
+          <RadioButton x:Name="NavTune" Style="{StaticResource P5Menu}" Content="ПОДБОР" Tag="02 AUTO" Margin="30,0,0,0">
             <RadioButton.RenderTransform><RotateTransform Angle="-4"/></RadioButton.RenderTransform>
           </RadioButton>
-          <RadioButton x:Name="NavSettings" Style="{StaticResource P5Menu}" Content="НАСТРОЙКИ" Tag="03 CONFIG" Margin="20,0,0,0">
+          <RadioButton x:Name="NavBuilder" Style="{StaticResource P5Menu}" Content="КОНСТРУКТОР" Tag="03 CRAFT" Margin="18,0,0,0">
             <RadioButton.RenderTransform><RotateTransform Angle="-4"/></RadioButton.RenderTransform>
           </RadioButton>
-          <RadioButton x:Name="NavUpdates" Style="{StaticResource P5Menu}" Content="ОБНОВЛЕНИЯ" Tag="04 UPDATE" Margin="44,0,0,0">
+          <RadioButton x:Name="NavLists" Style="{StaticResource P5Menu}" Content="СПИСКИ" Tag="04 SITES" Margin="40,0,0,0">
             <RadioButton.RenderTransform><RotateTransform Angle="-4"/></RadioButton.RenderTransform>
           </RadioButton>
-          <RadioButton x:Name="NavDiag" Style="{StaticResource P5Menu}" Content="ДИАГНОСТИКА" Tag="05 CHECK" Margin="16,0,0,0">
+          <RadioButton x:Name="NavService" Style="{StaticResource P5Menu}" Content="СЛУЖБА" Tag="05 SERVICE" Margin="24,0,0,0">
+            <RadioButton.RenderTransform><RotateTransform Angle="-4"/></RadioButton.RenderTransform>
+          </RadioButton>
+          <RadioButton x:Name="NavSettings" Style="{StaticResource P5Menu}" Content="НАСТРОЙКИ" Tag="06 CONFIG" Margin="46,0,0,0">
+            <RadioButton.RenderTransform><RotateTransform Angle="-4"/></RadioButton.RenderTransform>
+          </RadioButton>
+          <RadioButton x:Name="NavUpdates" Style="{StaticResource P5Menu}" Content="ОБНОВЛЕНИЯ" Tag="07 UPDATE" Margin="14,0,0,0">
+            <RadioButton.RenderTransform><RotateTransform Angle="-4"/></RadioButton.RenderTransform>
+          </RadioButton>
+          <RadioButton x:Name="NavDiag" Style="{StaticResource P5Menu}" Content="ДИАГНОСТИКА" Tag="08 CHECK" Margin="34,0,0,0">
             <RadioButton.RenderTransform><RotateTransform Angle="-4"/></RadioButton.RenderTransform>
           </RadioButton>
         </StackPanel>
@@ -516,10 +571,168 @@ $xaml = @'
                 <Button x:Name="BtnRun" Style="{StaticResource P5BtnRed}" Content="▶ ЗАПУСТИТЬ"/>
                 <Button x:Name="BtnStop" Style="{StaticResource P5Btn}" Content="■ ОСТАНОВИТЬ"/>
                 <Button x:Name="BtnInstall" Style="{StaticResource P5Btn}" Content="★ В СЛУЖБУ"/>
-                <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0"
-                           Text="Запуск — до перезагрузки, в свёрнутом окне winws2. «В службу» — стартует вместе с Windows. Двойной клик по стратегии — быстрый запуск."/>
+                <Button x:Name="BtnRunLog" Style="{StaticResource P5Btn}" Content="▶ С ЛОГОМ" FontSize="16" Height="38"/>
+                <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0"
+                           Text="Запуск — до перезагрузки. «В службу» — вместе с Windows. «С логом» пишет отладку winws2 в utils\logs\winws2-debug.log. Двойной клик — быстрый запуск."/>
               </StackPanel>
             </Grid>
+
+            <!-- ===== TUNE ===== -->
+            <Grid x:Name="PanelTune" Visibility="Collapsed">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="232"/>
+              </Grid.ColumnDefinitions>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+              </Grid.RowDefinitions>
+              <StackPanel Grid.Row="0">
+                <TextBlock Text="ЧТО ПОДБИРАЕМ" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A"/>
+                <DockPanel LastChildFill="True">
+                  <RadioButton x:Name="TuneModeAll" GroupName="TuneMode" Style="{StaticResource P5Chip}" Content="ВСЕ СТРАТЕГИИ" IsChecked="True"/>
+                  <RadioButton x:Name="TuneModeParams" GroupName="TuneMode" Style="{StaticResource P5Chip}" Content="ПАРАМЕТРЫ ДЛЯ:"/>
+                  <ComboBox x:Name="TuneBase" Style="{StaticResource P5Combo}" IsEnabled="False" Height="34"/>
+                </DockPanel>
+              </StackPanel>
+              <StackPanel Grid.Row="1" Margin="0,4,0,0">
+                <TextBlock Text="НА ЧЁМ ПРОВЕРЯТЬ" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A"/>
+                <WrapPanel x:Name="TuneTargets"/>
+              </StackPanel>
+              <Grid Grid.Row="2" Margin="0,6,12,6">
+                <TextBlock x:Name="TuneStatus" Text="Подбор проверяет стратегии по очереди: запускает, открывает сайты по TLS 1.2 и 1.3 и считает, сколько открылось." Style="{StaticResource Hint}" Margin="0,0,0,14"/>
+                <Grid Height="8" VerticalAlignment="Bottom" x:Name="TuneBarHost">
+                  <Rectangle Fill="#1F0B0B0B"/>
+                  <Rectangle x:Name="TuneBar" Fill="#E1121A" HorizontalAlignment="Left" Width="0"/>
+                </Grid>
+              </Grid>
+              <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="TuneRows" Margin="0,0,12,0"/>
+              </ScrollViewer>
+              <StackPanel Grid.Column="1" Grid.RowSpan="4" Margin="18,0,0,0">
+                <Button x:Name="BtnTuneStart" Style="{StaticResource P5BtnRed}" Content="▶ НАЧАТЬ" Height="42"/>
+                <Button x:Name="BtnTuneStop" Style="{StaticResource P5Btn}" Content="■ СТОП" Height="38" FontSize="17" IsEnabled="False"/>
+                <Button x:Name="BtnTuneRun" Style="{StaticResource P5Btn}" Content="ЗАПУСТИТЬ ЛУЧШУЮ" Height="38" FontSize="16" IsEnabled="False"/>
+                <Button x:Name="BtnTuneInstall" Style="{StaticResource P5Btn}" Content="★ ЛУЧШУЮ В СЛУЖБУ" Height="38" FontSize="16" IsEnabled="False"/>
+                <Button x:Name="BtnTuneEdit" Style="{StaticResource P5Btn}" Content="В КОНСТРУКТОР" Height="38" FontSize="16" IsEnabled="False"/>
+                <Button x:Name="BtnTuneReport" Style="{StaticResource P5Btn}" Content="ОТЧЁТ" Height="38" FontSize="16" IsEnabled="False"/>
+              </StackPanel>
+            </Grid>
+
+            <!-- ===== BUILDER ===== -->
+            <ScrollViewer x:Name="PanelBuilder" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Margin="0,0,14,0">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel>
+                    <TextBlock Text="ОСНОВА" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A"/>
+                    <ComboBox x:Name="BldBase" Style="{StaticResource P5Combo}"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1">
+                    <TextBlock Text="ПРОФИЛЬ (ЧТО ОБХОДИМ)" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A"/>
+                    <ComboBox x:Name="BldProfile" Style="{StaticResource P5Combo}"/>
+                  </StackPanel>
+                </Grid>
+                <Border Style="{StaticResource P5Label}" Margin="0,10,0,4">
+                  <TextBlock Style="{StaticResource P5LabelText}" Text="БЫСТРЫЕ ПАРАМЕТРЫ"/>
+                </Border>
+                <TextBlock Style="{StaticResource Hint}" Text="seqovl — сколько байт «перекрытия» подсунуть DPI · repeats — сколько раз слать фейк · pos — где резать ClientHello (1, 2, midsld, sld+2…) · blob — чей пакет имитирует фейк. Пустое поле — не менять."/>
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="90"/>
+                    <ColumnDefinition Width="90"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="150"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel>
+                    <TextBlock Text="SEQOVL" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A"/>
+                    <TextBox x:Name="BldSeqovl" Style="{StaticResource P5Text}"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1">
+                    <TextBlock Text="REPEATS" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A"/>
+                    <TextBox x:Name="BldRepeats" Style="{StaticResource P5Text}"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="2">
+                    <TextBlock Text="POS" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A"/>
+                    <TextBox x:Name="BldPos" Style="{StaticResource P5Text}"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="3">
+                    <TextBlock Text="BLOB" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A"/>
+                    <ComboBox x:Name="BldBlob" Style="{StaticResource P5Combo}"/>
+                  </StackPanel>
+                  <Button x:Name="BtnBldApply" Grid.Column="4" Style="{StaticResource P5BtnRed}" Content="ПОДСТАВИТЬ" VerticalAlignment="Bottom" FontSize="16" Height="38"/>
+                </Grid>
+                <Border Style="{StaticResource P5Label}" Margin="0,10,0,4">
+                  <TextBlock Style="{StaticResource P5LabelText}" Text="ДЕЙСТВИЯ ПРОФИЛЯ"/>
+                </Border>
+                <TextBox x:Name="BldEditor" Style="{StaticResource P5Text}" AcceptsReturn="True" TextWrapping="NoWrap" Height="128" FontSize="12.5"
+                         HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Margin="0,4,0,4"/>
+                <TextBlock Style="{StaticResource Hint}" Text="Строка = один аргумент: --payload=… выбирает тип пакетов, --lua-desync=… — что с ними делать. Порядок важен."/>
+                <DockPanel Margin="0,6,0,0">
+                  <TextBlock Text="general (CUSTOM " FontFamily="Consolas" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                  <TextBox x:Name="BldName" Style="{StaticResource P5Text}" Width="150" Margin="0,4,0,4"/>
+                  <TextBlock Text=")" FontFamily="Consolas" FontSize="15" FontWeight="Bold" VerticalAlignment="Center" Margin="2,0,12,0"/>
+                  <Button x:Name="BtnBldDelete" DockPanel.Dock="Right" Style="{StaticResource P5Btn}" Content="УДАЛИТЬ" FontSize="15" Height="36" Width="110" IsEnabled="False"/>
+                  <TextBlock/>
+                </DockPanel>
+                <WrapPanel Margin="0,2,0,0">
+                  <Button x:Name="BtnBldCheck" Style="{StaticResource P5Btn}" Content="ПРОВЕРИТЬ" FontSize="16" Height="38" Width="140"/>
+                  <Button x:Name="BtnBldSave" Style="{StaticResource P5Btn}" Content="СОХРАНИТЬ" FontSize="16" Height="38" Width="140"/>
+                  <Button x:Name="BtnBldSaveRun" Style="{StaticResource P5BtnRed}" Content="СОХРАНИТЬ И ЗАПУСТИТЬ" FontSize="16" Height="38" Width="250"/>
+                </WrapPanel>
+              </StackPanel>
+            </ScrollViewer>
+
+            <!-- ===== LISTS ===== -->
+            <ScrollViewer x:Name="PanelLists" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Margin="0,0,14,0">
+                <Border Style="{StaticResource P5Label}" Margin="0,0,0,4">
+                  <TextBlock Style="{StaticResource P5LabelText}" Text="СЕРВИСЫ"/>
+                </Border>
+                <TextBlock Style="{StaticResource Hint}" Text="Включённый сервис добавляется в list-general-user.txt и работает во всех стратегиях, в том числе в службе. После изменения — перезапуск."/>
+                <WrapPanel x:Name="PresetChips"/>
+                <StackPanel x:Name="PresetInfo" Margin="0,2,0,0"/>
+                <Border Style="{StaticResource P5Label}">
+                  <TextBlock Style="{StaticResource P5LabelText}" Text="ИГРЫ"/>
+                </Border>
+                <DockPanel>
+                  <Button x:Name="BtnGoGameFilter" DockPanel.Dock="Right" Style="{StaticResource P5Btn}" Content="→ GAME FILTER" FontSize="15" Height="36" Width="160"/>
+                  <TextBlock Style="{StaticResource Hint}" VerticalAlignment="Center"
+                             Text="Игровой трафик — это UDP/TCP на сотнях портов, его обходит Game Filter. Steam, Epic и Riot автор сборки специально исключил: обход их ломает. Для Roblox включите сервис выше и Game Filter."/>
+                </DockPanel>
+                <Grid Margin="0,8,0,0">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Margin="0,0,8,0">
+                    <Border Style="{StaticResource P5Label}" Margin="0,0,0,4">
+                      <TextBlock Style="{StaticResource P5LabelText}" Text="СВОИ ДОМЕНЫ"/>
+                    </Border>
+                    <TextBox x:Name="UserDomains" Style="{StaticResource P5Text}" AcceptsReturn="True" Height="108" FontSize="13"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,4,0,4"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                    <Border Style="{StaticResource P5Label}" Margin="0,0,0,4">
+                      <TextBlock Style="{StaticResource P5LabelText}" Text="ИСКЛЮЧЕНИЯ"/>
+                    </Border>
+                    <TextBox x:Name="UserExcludes" Style="{StaticResource P5Text}" AcceptsReturn="True" Height="108" FontSize="13"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,4,0,4"/>
+                  </StackPanel>
+                </Grid>
+                <TextBlock Style="{StaticResource Hint}" Text="По домену в строке, поддомены учитываются сами. Можно вставлять ссылки — останется только домен. ^site.ru — только точное совпадение. Кириллица переводится в punycode."/>
+                <WrapPanel Margin="0,4,0,0">
+                  <Button x:Name="BtnListsSave" Style="{StaticResource P5BtnRed}" Content="СОХРАНИТЬ СПИСКИ" FontSize="16" Height="38" Width="210"/>
+                  <Button x:Name="BtnListsRestart" Style="{StaticResource P5Btn}" Content="⟳ ПЕРЕЗАПУСК" FontSize="16" Height="38" Width="170" Visibility="Collapsed"/>
+                </WrapPanel>
+              </StackPanel>
+            </ScrollViewer>
 
             <!-- ===== SERVICE ===== -->
             <Grid x:Name="PanelService" Visibility="Collapsed">
@@ -692,8 +905,9 @@ $xaml = @'
                 <Button x:Name="BtnFixConflicts" Style="{StaticResource P5Btn}" Content="УБРАТЬ КОНФЛИКТЫ" IsEnabled="False"/>
                 <Button x:Name="BtnDiscordCache" Style="{StaticResource P5Btn}" Content="КЭШ DISCORD"/>
                 <Button x:Name="BtnTests" Style="{StaticResource P5Btn}" Content="ТЕСТ СТРАТЕГИЙ"/>
+                <Button x:Name="BtnLogs" Style="{StaticResource P5Btn}" Content="ПАПКА ЛОГОВ"/>
                 <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0"
-                           Text="«Тест стратегий» откроет отдельное окно PowerShell: оно по очереди проверит все стратегии на сайтах из utils\targets.txt."/>
+                           Text="«Тест стратегий» — оригинальный тест Flowseal в отдельном окне. Удобнее — раздел ПОДБОР."/>
               </StackPanel>
             </Grid>
           </Grid>
@@ -814,14 +1028,22 @@ $BrushAmber = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.M
 function New-Duration([int]$ms) { New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds($ms)) }
 
 # ---------------------------------------------------------------- log / toast / confirm
+$LogDir = Join-Path $Utils 'logs'
 function Write-Log([string]$text) {
     if ($null -eq $text) { return }
     $stamp = (Get-Date).ToString('HH:mm:ss')
+    $sb = New-Object System.Text.StringBuilder
     foreach ($line in ($text -split "`r?`n")) {
         if ($line.Trim().Length -eq 0) { continue }
-        $ui.LogBox.AppendText("[$stamp] $line`r`n")
+        [void]$sb.Append("[$stamp] $line`r`n")
     }
+    if ($sb.Length -eq 0) { return }
+    $ui.LogBox.AppendText($sb.ToString())
     $ui.LogBox.ScrollToEnd()
+    try {
+        if (-not (Test-Path -LiteralPath $LogDir)) { New-Item -ItemType Directory -Path $LogDir -Force | Out-Null }
+        [IO.File]::AppendAllText((Join-Path $LogDir ('gui-' + (Get-Date -Format 'yyyy-MM-dd') + '.log')), $sb.ToString(), [Text.Encoding]::UTF8)
+    } catch { }
 }
 
 function Show-Toast([string]$title, [string]$sub, [bool]$bad = $false) {
@@ -877,16 +1099,24 @@ function Invoke-Cmd([string]$CmdLine) {
 
 $script:Jobs = New-Object System.Collections.ArrayList
 $script:BusyButtons = @('BtnRun','BtnStop','BtnInstall','BtnRemove','BtnRestart','BtnRestart2','BtnCheckVer','BtnIpsetUpd',
-                        'BtnHostsUpd','BtnDiag','BtnFixConflicts','BtnDiscordCache','BtnDoUpdate','UpdateBadge')
+                        'BtnHostsUpd','BtnDiag','BtnFixConflicts','BtnDiscordCache','BtnDoUpdate','UpdateBadge',
+                        'BtnRunLog','BtnTuneStart','BtnTuneRun','BtnTuneInstall','BtnTuneEdit','BtnBldCheck','BtnBldSave','BtnBldSaveRun',
+                        'BtnBldDelete','BtnListsSave','BtnGfSave','BtnFakeSave')
 
 function Update-Busy {
     $busy = $script:Jobs.Count -gt 0
     if ($busy) { $ui.BusyPanel.Visibility = 'Visible' } else { $ui.BusyPanel.Visibility = 'Collapsed' }
+    $ui.BtnTuneStop.IsEnabled = [bool]$script:TuneSync
+    $ui.BtnTuneReport.IsEnabled = [bool]($script:TuneResult -and $script:TuneResult.Report)
+    $ui.TuneModeAll.IsEnabled = -not $busy; $ui.TuneModeParams.IsEnabled = -not $busy
+    $ui.TuneBase.IsEnabled = (-not $busy) -and [bool]$ui.TuneModeParams.IsChecked
     foreach ($b in $script:BusyButtons) {
         if (-not $ui.ContainsKey($b)) { continue }
         if ($busy) { $ui[$b].IsEnabled = $false }
         elseif ($b -eq 'BtnFixConflicts') { $ui[$b].IsEnabled = $script:HasConflicts }
         elseif ($b -eq 'BtnDoUpdate') { $ui[$b].IsEnabled = [bool]$script:Release }
+        elseif ($b -in @('BtnTuneRun', 'BtnTuneInstall', 'BtnTuneEdit')) { $ui[$b].IsEnabled = [bool]($script:TuneResult -and $script:TuneResult.Best) }
+        elseif ($b -eq 'BtnBldDelete') { $ui[$b].IsEnabled = [bool]($script:Bld -and $script:Bld.Path -and $script:Bld.Name -like 'general (CUSTOM*') }
         else { $ui[$b].IsEnabled = $true }
     }
 }
@@ -1169,7 +1399,7 @@ function Load-Settings {
     }
 }
 
-function Show-RestartNotice { $ui.RestartNotice.Visibility = 'Visible' }
+function Show-RestartNotice { $ui.RestartNotice.Visibility = 'Visible'; $ui.BtnListsRestart.Visibility = 'Visible' }
 
 # ---------------------------------------------------------------- actions
 function Get-SelectedStrategy {
@@ -1185,7 +1415,7 @@ function Stop-Winws {
 }
 
 $script:LaunchCheck = $null
-function Start-Strategy([string]$name) {
+function Start-Strategy([string]$name, [switch]$WithLog) {
     if ((Get-SvcState 'zapret') -eq 'Running') {
         Write-Log 'zapret уже работает как служба. Удалите службу (раздел СЛУЖБА), чтобы запускать вручную.'
         Show-Toast 'СТОП!' 'уже работает служба' $true
@@ -1195,10 +1425,18 @@ function Start-Strategy([string]$name) {
     if (-not (Test-Path -LiteralPath $file)) { Write-Log "Файл не найден: $file"; return }
     Stop-Winws
     [IO.File]::WriteAllText($GuiLastFile, $name, [Text.Encoding]::UTF8)
-    Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /s /c ""' + $file + '""') -WorkingDirectory $Root -WindowStyle Hidden | Out-Null
-    Write-Log "Запуск стратегии: $name"
+    $runFile = $file
+    if ($WithLog) {
+        if (-not (Test-Path -LiteralPath $LogDir)) { New-Item -ItemType Directory -Path $LogDir -Force | Out-Null }
+        $dbg = Join-Path $LogDir 'winws2-debug.log'
+        if (Test-Path -LiteralPath $dbg) { Move-Item -LiteralPath $dbg -Destination (Join-Path $LogDir 'winws2-debug.prev.log') -Force -ErrorAction SilentlyContinue }
+        $runFile = New-StrategyRunCopy ([IO.File]::ReadAllText($file)) 'debug' $name
+    }
+    Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /s /c ""' + $runFile + '""') -WorkingDirectory $Root -WindowStyle Hidden | Out-Null
+    if ($WithLog) { Write-Log "Запуск с отладкой: $name → utils\logs\winws2-debug.log" } else { Write-Log "Запуск стратегии: $name" }
     $script:LaunchCheck = @{ Name = $name; At = (Get-Date) }
     $ui.RestartNotice.Visibility = 'Collapsed'
+    $ui.BtnListsRestart.Visibility = 'Collapsed'
 }
 
 function Check-Launch {
@@ -1207,6 +1445,7 @@ function Check-Launch {
     $running = @(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -gt 0
     if ($running -and $elapsed -ge 1.5) {
         Write-Log ("winws2 запущен: " + $script:LaunchCheck.Name)
+        if ($script:Jobs.Count -eq 0) { Remove-StrategyRunCopies }
         Show-Toast 'ПОЕХАЛИ!' $script:LaunchCheck.Name
         $script:LaunchCheck = $null
         Refresh-Status
@@ -1563,7 +1802,8 @@ $UpdateWork = {
         Start-Sleep -Milliseconds 1200
 
         # user state that must survive an update
-        $preserve = @('lists\ipset-all.txt', 'lists\ipset-all.txt.backup', 'bin\ACTIVE_DISCORD_UDP.bin', 'bin\ACTIVE_GAME_UDP.bin')
+        $preserve = @('lists\ipset-all.txt', 'lists\ipset-all.txt.backup', 'bin\ACTIVE_DISCORD_UDP.bin', 'bin\ACTIVE_GAME_UDP.bin',
+                      'lists\list-general-user.txt', 'lists\list-exclude-user.txt', 'lists\ipset-exclude-user.txt')
         $copied = 0; $failed = @()
         foreach ($f in @(Get-ChildItem -LiteralPath $src -Recurse -File)) {
             $rel = $f.FullName.Substring($src.Length).TrimStart('\')
@@ -1584,7 +1824,7 @@ $UpdateWork = {
         # strategies removed upstream
         $newBats = @(Get-ChildItem -LiteralPath $src -Filter '*.bat' -File | ForEach-Object { $_.Name })
         foreach ($b in @(Get-ChildItem -LiteralPath $Root -Filter '*.bat' -File)) {
-            if ($b.Name -notlike 'service*' -and $newBats -notcontains $b.Name) {
+            if ($b.Name -notlike 'service*' -and $b.Name -notlike 'general (CUSTOM*' -and $newBats -notcontains $b.Name) {
                 Remove-Item -LiteralPath $b.FullName -Force -ErrorAction SilentlyContinue
                 [void]$log.AppendLine("Удалена устаревшая стратегия: $($b.Name)")
             }
@@ -1682,9 +1922,430 @@ function Check-Hosts {
     }
 }
 
+# ---------------------------------------------------------------- lists & presets
+$UserListFile    = Join-Path $Lists 'list-general-user.txt'
+$UserExcludeFile = Join-Path $Lists 'list-exclude-user.txt'
+$PresetDir       = Join-Path $Lists 'presets'
+$Placeholder     = 'domain.example.abc'
+$ListHeader      = '# Never leave this file empty'
+
+function Get-Presets {
+    if (-not (Test-Path -LiteralPath $PresetDir)) { return }
+    foreach ($f in @(Get-ChildItem -LiteralPath $PresetDir -Filter '*.txt' -File | Sort-Object Name)) {
+        $p = [pscustomobject]@{ Id = $f.Name; Name = $f.BaseName; Info = ''; Domains = @() }
+        foreach ($line in [IO.File]::ReadAllLines($f.FullName, [Text.Encoding]::UTF8)) {
+            $t = $line.Trim()
+            if ($t -match '^#\s*name:\s*(.+)$') { $p.Name = $Matches[1].Trim() }
+            elseif ($t -match '^#\s*info:\s*(.+)$') { $p.Info = $Matches[1].Trim() }
+            elseif ($t -and -not $t.StartsWith('#')) { $p.Domains += $t }
+        }
+        $p
+    }
+}
+
+function Read-UserList {
+    $r = @{ Custom = New-Object System.Collections.ArrayList; Enabled = New-Object System.Collections.ArrayList }
+    if (-not (Test-Path -LiteralPath $UserListFile)) { return $r }
+    $block = $null
+    foreach ($line in [IO.File]::ReadAllLines($UserListFile)) {
+        $t = $line.Trim()
+        if ($t -match '^# >>> ZarpetP3R preset: (\S+)') { $block = $Matches[1]; [void]$r.Enabled.Add($block); continue }
+        if ($t -match '^# <<< ZarpetP3R preset:') { $block = $null; continue }
+        if ($block) { continue }
+        if (-not $t -or $t -eq $ListHeader -or $t -eq $Placeholder) { continue }
+        [void]$r.Custom.Add($t)
+    }
+    return $r
+}
+
+function Write-UserList($custom, $enabledIds) {
+    $presets = @(Get-Presets)
+    $out = New-Object System.Collections.Generic.List[string]
+    $out.Add($ListHeader)
+    $real = 0
+    foreach ($c in $custom) { $out.Add($c); if (-not $c.StartsWith('#')) { $real++ } }
+    foreach ($id in $enabledIds) {
+        $p = $presets | Where-Object { $_.Id -eq $id } | Select-Object -First 1
+        if (-not $p) { continue }
+        $out.Add("# >>> ZarpetP3R preset: $id (managed by ZarpetP3R GUI)")
+        foreach ($d in $p.Domains) { $out.Add($d); $real++ }
+        $out.Add("# <<< ZarpetP3R preset: $id")
+    }
+    if ($real -eq 0) { $out.Add($Placeholder) }
+    $text = ($out -join "`r`n") + "`r`n"
+    $old = ''
+    if (Test-Path -LiteralPath $UserListFile) { $old = [IO.File]::ReadAllText($UserListFile) }
+    if ($old -ne $text) { [IO.File]::WriteAllText($UserListFile, $text, [Text.Encoding]::ASCII); return $true }
+    return $false
+}
+
+$Idn = New-Object System.Globalization.IdnMapping
+# returns normalized entry, '' for blank, or $null for invalid
+function ConvertTo-HostEntry([string]$raw) {
+    $t = $raw.Trim()
+    if (-not $t) { return '' }
+    if ($t.StartsWith('#')) { return ($t -replace '[^\x20-\x7E]', '') }
+    $exact = $t.StartsWith('^')
+    if ($exact) { $t = $t.Substring(1) }
+    $t = $t -replace '^[A-Za-z][A-Za-z0-9+.-]*://', ''
+    $t = ($t -split '[/:?#\s]')[0].Trim('.').ToLower()
+    if ($t -match '[^\x00-\x7F]') { try { $t = $Idn.GetAscii($t) } catch { return $null } }
+    if ($t -notmatch '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$') { return $null }
+    if ($exact) { return '^' + $t }
+    return $t
+}
+
+function Convert-HostLines([string]$text, [string]$what) {
+    $ok = New-Object System.Collections.ArrayList; $bad = @()
+    foreach ($line in ($text -split "`r?`n")) {
+        $e = ConvertTo-HostEntry $line
+        if ($null -eq $e) { $bad += $line.Trim() } elseif ($e -and -not $ok.Contains($e)) { [void]$ok.Add($e) }
+    }
+    if ($bad.Count) { throw "$what — не похоже на домен: " + ($bad -join ', ') }
+    return ,$ok
+}
+
+$script:PresetLoading = $false
+function Load-ListsPanel {
+    $script:PresetLoading = $true
+    try {
+        $u = Read-UserList
+        $ui.PresetChips.Children.Clear(); $ui.PresetInfo.Children.Clear()
+        foreach ($p in @(Get-Presets)) {
+            $cb = New-Object System.Windows.Controls.CheckBox
+            $cb.Style = $window.FindResource('P5Check')
+            $cb.Content = $p.Name.ToUpper(); $cb.Tag = $p.Id
+            $cb.IsChecked = $u.Enabled.Contains($p.Id)
+            $cb.ToolTip = $p.Info
+            $cb.Add_Click({ Set-PresetEnabled ([string]$this.Tag) ([bool]$this.IsChecked) })
+            $null = $ui.PresetChips.Children.Add($cb)
+            $t = New-Object System.Windows.Controls.TextBlock
+            $t.Style = $window.FindResource('Hint')
+            $t.Text = "$($p.Name): $($p.Info)"
+            $null = $ui.PresetInfo.Children.Add($t)
+        }
+        $ui.UserDomains.Text = ($u.Custom -join "`r`n")
+        $ex = @()
+        if (Test-Path -LiteralPath $UserExcludeFile) {
+            $ex = @([IO.File]::ReadAllLines($UserExcludeFile) | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne $Placeholder })
+        }
+        $ui.UserExcludes.Text = ($ex -join "`r`n")
+    } finally { $script:PresetLoading = $false }
+}
+
+function Set-PresetEnabled([string]$id, [bool]$on) {
+    if ($script:PresetLoading) { return }
+    $u = Read-UserList
+    if ($on -and -not $u.Enabled.Contains($id)) { [void]$u.Enabled.Add($id) }
+    if (-not $on) { $u.Enabled.Remove($id) }
+    if (Write-UserList $u.Custom $u.Enabled) {
+        $name = (@(Get-Presets) | Where-Object { $_.Id -eq $id } | Select-Object -First 1).Name
+        if ($on) { Write-Log "Сервис включён: $name"; Show-Toast 'ДОБАВЛЕНО!' $name } else { Write-Log "Сервис выключен: $name"; Show-Toast 'УБРАНО' $name }
+        Show-RestartNotice
+    }
+}
+
+function Save-ListsPanel {
+    try {
+        $dom = Convert-HostLines $ui.UserDomains.Text 'Свои домены'
+        $exc = Convert-HostLines $ui.UserExcludes.Text 'Исключения'
+    } catch { Write-Log $_.Exception.Message; Show-Toast 'ОШИБКА!' 'проверьте домены — см. лог' $true; return }
+    $u = Read-UserList
+    $changed = Write-UserList $dom $u.Enabled
+    $exText = $Placeholder + "`r`n"
+    $realEx = @($exc | Where-Object { -not $_.StartsWith('#') })
+    if ($realEx.Count) { $exText = ($exc -join "`r`n") + "`r`n" }
+    $oldEx = ''
+    if (Test-Path -LiteralPath $UserExcludeFile) { $oldEx = [IO.File]::ReadAllText($UserExcludeFile) }
+    if ($oldEx -ne $exText) { [IO.File]::WriteAllText($UserExcludeFile, $exText, [Text.Encoding]::ASCII); $changed = $true }
+    Load-ListsPanel
+    if ($changed) {
+        Write-Log "Списки сохранены: своих доменов $($dom.Count), исключений $($realEx.Count)"
+        Show-Toast 'СОХРАНЕНО!' 'списки обновлены'
+        Show-RestartNotice
+    } else { Show-Toast 'БЕЗ ИЗМЕНЕНИЙ' 'списки те же' }
+}
+
+# ---------------------------------------------------------------- strategy lists (shared by panels)
+function Refresh-StrategyLists {
+    $names = @(Get-Strategies)
+    foreach ($c in @($ui.StrategyList, $ui.TuneBase, $ui.BldBase)) {
+        $sel = $c.SelectedItem
+        $c.ItemsSource = $names
+        if ($sel -and ($names -contains $sel)) { $c.SelectedItem = $sel }
+    }
+    return ,$names
+}
+
+# ---------------------------------------------------------------- auto-tune
+$AutoTunePath = Join-Path $Utils 'autotune.ps1'
+$script:TuneSync = $null
+$script:TuneResult = $null
+$script:TuneShown = 0
+$script:TuneNotes = 0
+$script:TuneStarted = $null
+
+function New-TuneRow($r, [int]$rank, [bool]$best) {
+    $g = New-Object System.Windows.Controls.Grid
+    $g.Margin = '0,2,0,2'
+    foreach ($w in @(34, 0, 120, 110)) {
+        $cd = New-Object System.Windows.Controls.ColumnDefinition
+        if ($w -gt 0) { $cd.Width = New-Object System.Windows.GridLength $w } else { $cd.Width = New-Object System.Windows.GridLength 1, ([System.Windows.GridUnitType]::Star) }
+        $g.ColumnDefinitions.Add($cd)
+    }
+    $bg = New-Object System.Windows.Shapes.Rectangle
+    if ($best) { $bg.Fill = $BrushInk } else { $bg.Fill = [System.Windows.Media.Brushes]::Transparent }
+    [System.Windows.Controls.Grid]::SetColumnSpan($bg, 4)
+    $null = $g.Children.Add($bg)
+    $fg = $BrushInk; if ($best) { $fg = $BrushPaper }
+
+    $t0 = New-Object System.Windows.Controls.TextBlock
+    $t0.Text = $(if ($rank -gt 0) { "$rank" } else { '·' }); $t0.FontFamily = 'Impact, Arial Black'; $t0.FontSize = 18
+    $t0.Foreground = $BrushRed; $t0.HorizontalAlignment = 'Center'; $t0.VerticalAlignment = 'Center'
+    $t1 = New-Object System.Windows.Controls.TextBlock
+    $t1.Text = $r.Label; $t1.FontWeight = [System.Windows.FontWeights]::Bold; $t1.FontSize = 13.5; $t1.Foreground = $fg
+    $t1.VerticalAlignment = 'Center'; $t1.TextTrimming = 'CharacterEllipsis'; $t1.Margin = '6,3,6,3'
+    if ($r.Failed -and $r.Failed.Count) { $t1.ToolTip = 'Не открылись: ' + ($r.Failed -join ', ') }
+    $bar = New-Object System.Windows.Controls.Grid
+    $bar.Height = 10; $bar.Margin = '0,0,10,0'; $bar.VerticalAlignment = 'Center'
+    $track = New-Object System.Windows.Shapes.Rectangle; $track.Fill = $(if ($best) { $BrushGray } else { New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(0x26, 0x0B, 0x0B, 0x0B)) })
+    $fill = New-Object System.Windows.Shapes.Rectangle; $fill.Fill = $BrushRed; $fill.HorizontalAlignment = 'Left'
+    $frac = 0; if ($r.Total -gt 0) { $frac = $r.Ok / $r.Total }
+    $fill.Width = [Math]::Max(0, 110 * $frac)
+    $null = $bar.Children.Add($track); $null = $bar.Children.Add($fill)
+    $t3 = New-Object System.Windows.Controls.TextBlock
+    if ($r.Started) { $t3.Text = "$($r.Ok)/$($r.Total) · $($r.Ms) мс" } else { $t3.Text = 'не запустилась' }
+    $t3.FontFamily = 'Consolas'; $t3.FontSize = 13; $t3.Foreground = $fg; $t3.VerticalAlignment = 'Center'
+    [System.Windows.Controls.Grid]::SetColumn($t1, 1); [System.Windows.Controls.Grid]::SetColumn($bar, 2); [System.Windows.Controls.Grid]::SetColumn($t3, 3)
+    $null = $g.Children.Add($t0); $null = $g.Children.Add($t1); $null = $g.Children.Add($bar); $null = $g.Children.Add($t3)
+    return $g
+}
+
+function Load-TuneTargets {
+    if ($ui.TuneTargets.Children.Count -gt 0) {
+        # refresh preset chips' defaults only on first build
+        return
+    }
+    $enabled = (Read-UserList).Enabled
+    $items = @(@('discord', 'DISCORD', $true), @('youtube', 'YOUTUBE', $true), @('general', 'GOOGLE / CF', $true))
+    foreach ($p in @(Get-Presets)) { $items += ,@("preset:$($p.Id)", $p.Name.ToUpper(), $enabled.Contains($p.Id)) }
+    foreach ($it in $items) {
+        $cb = New-Object System.Windows.Controls.CheckBox
+        $cb.Style = $window.FindResource('P5Check')
+        $cb.Content = $it[1]; $cb.Tag = $it[0]; $cb.IsChecked = $it[2]
+        $null = $ui.TuneTargets.Children.Add($cb)
+    }
+}
+
+function Start-Tune {
+    if ($script:Jobs.Count -gt 0) { Write-Log 'Подождите, предыдущее действие ещё выполняется.'; return }
+    $groups = @($ui.TuneTargets.Children | Where-Object { $_.IsChecked } | ForEach-Object { [string]$_.Tag })
+    if ($groups.Count -eq 0) { Show-Toast 'СТОП!' 'отметьте, на чём проверять' $true; return }
+    $mode = 'all'; $base = ''
+    if ($ui.TuneModeParams.IsChecked) {
+        $mode = 'params'; $base = [string]$ui.TuneBase.SelectedItem
+        if (-not $base) { Show-Toast 'СТОП!' 'выберите базовую стратегию' $true; return }
+    }
+    $ctx = @{ Manual = ''; Mode = $mode; Base = $base }
+    if ((Get-SvcState 'zapret') -ne 'Running' -and @(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -gt 0) { $ctx.Manual = Get-ManualStrategy }
+
+    $sync = [hashtable]::Synchronized(@{})
+    $sync.Total = 1; $sync.Done = 0; $sync.Current = 'подготовка'
+    $script:TuneSync = $sync; $script:TuneResult = $null; $script:TuneShown = 0; $script:TuneNotes = 0; $script:TuneStarted = Get-Date
+    $ui.TuneRows.Children.Clear()
+    $ui.TuneBar.Width = 0
+    $work = {
+        . $AutoTunePath
+        Invoke-AutoTune -Mode $Mode -BaseName $BaseName -Groups $Groups -Timeout 5 -Sync $Sync
+    }
+    $label = 'Автоподбор: все стратегии'
+    if ($mode -eq 'params') { $label = "Автоподбор параметров: $base" }
+    Start-Async $label $work @{ AutoTunePath = $AutoTunePath; Mode = $mode; BaseName = $base; Groups = $groups; Sync = $sync } {
+        param($res, $errs, $ctx)
+        Update-TuneProgress
+        $script:TuneSync = $null
+        foreach ($e in $errs) { Write-Log $e }
+        if (-not $res) { $ui.TuneStatus.Text = 'Подбор прерван ошибкой — см. лог.'; Show-Toast 'ПРОВАЛ!' 'подбор не удался' $true; Update-Busy; return }
+        $script:TuneResult = $res
+        $ui.TuneRows.Children.Clear()
+        if ($res.Baseline) {
+            $b = $res.Baseline
+            $null = $ui.TuneRows.Children.Add((New-TuneRow ([pscustomobject]@{ Label = 'без обхода (для сравнения)'; Ok = $b.Ok; Total = $b.Total; Ms = $b.Ms; Started = $true; Failed = $b.Failed }) 0 $false))
+        }
+        $rank = 0
+        foreach ($r in $res.Sorted) { $rank++; $null = $ui.TuneRows.Children.Add((New-TuneRow $r $rank ($rank -eq 1))) }
+        $ui.TuneBar.Width = $ui.TuneBarHost.ActualWidth
+        if ($res.Best) {
+            $ui.TuneStatus.Text = "Лучший вариант: $($res.Best.Label) — $($res.Best.Ok)/$($res.Best.Total), $($res.Best.Ms) мс. Отчёт: $(Split-Path -Leaf $res.Report)"
+            Write-Log "Автоподбор: лучший — $($res.Best.Label) ($($res.Best.Ok)/$($res.Best.Total), $($res.Best.Ms) мс). Отчёт: $($res.Report)"
+            if ($res.Cancelled) { Show-Toast 'ОСТАНОВЛЕНО' "лучший пока: $($res.Best.Label)" } else { Show-Toast 'НАЙДЕНО!' $res.Best.Label }
+        } else {
+            $ui.TuneStatus.Text = 'Ни один вариант не запустился. Откройте ДИАГНОСТИКУ.'
+            Show-Toast 'ПРОВАЛ!' 'ничего не запустилось' $true
+        }
+        if ($ctx.Manual -and @(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $Root ($ctx.Manual + '.bat')))) {
+            Write-Log "Возвращаю ручной запуск: $($ctx.Manual)"
+            Start-Strategy $ctx.Manual
+        }
+        Update-Busy
+    } $ctx
+    Update-Busy
+}
+
+function Update-TuneProgress {
+    $sync = $script:TuneSync
+    if (-not $sync) { return }
+    if ($sync.Notes) { while ($script:TuneNotes -lt $sync.Notes.Count) { Write-Log $sync.Notes[$script:TuneNotes]; $script:TuneNotes++ } }
+    if ($sync.Results) {
+        while ($script:TuneShown -lt $sync.Results.Count) {
+            $r = $sync.Results[$script:TuneShown]; $script:TuneShown++
+            $null = $ui.TuneRows.Children.Add((New-TuneRow $r 0 $false))
+        }
+    }
+    $total = [Math]::Max(1, [int]$sync.Total); $done = [int]$sync.Done
+    $ui.TuneBar.Width = [Math]::Max(0, $ui.TuneBarHost.ActualWidth * [Math]::Min(1, $done / $total))
+    $eta = ''
+    if ($done -ge 2 -and $script:TuneStarted) {
+        $per = ((Get-Date) - $script:TuneStarted).TotalSeconds / $done
+        $left = [int]($per * ($total - $done))
+        if ($left -ge 60) { $eta = " · осталось ~$([Math]::Ceiling($left / 60)) мин" } else { $eta = " · осталось ~$left с" }
+    }
+    $stop = ''; if ($sync.Cancel) { $stop = ' · останавливаю…' }
+    $ui.TuneStatus.Text = "Проверка $([Math]::Min($done + 1, $total))/$total · $($sync.Current)$eta$stop"
+}
+
+# best variant of a params run -> a real .bat
+function Get-TuneBestStrategy {
+    $res = $script:TuneResult
+    if (-not $res -or -not $res.Best) { return $null }
+    if ($res.Mode -eq 'all') { return $res.Best.Label }
+    if ($res.Best.Dim -eq 'база') { return $res.Base }
+    $name = 'general (CUSTOM AUTO)'
+    [IO.File]::WriteAllText((Join-Path $Root "$name.bat"), $res.Best.Text, [Text.Encoding]::ASCII)
+    Write-Log "Лучший вариант сохранён как «$name» ($($res.Best.Label))"
+    $null = Refresh-StrategyLists
+    return $name
+}
+
+# ---------------------------------------------------------------- builder
+$script:Bld = $null
+$script:BldProfile = $null
+$script:BldLoading = $false
+
+function Get-BlobNames {
+    $set = New-Object System.Collections.Generic.SortedSet[string]
+    $lua = Join-Path $Root 'lua\blobs.lua'
+    if (Test-Path -LiteralPath $lua) {
+        foreach ($m in [regex]::Matches([IO.File]::ReadAllText($lua), '(?m)^\s*([A-Za-z0-9_]+)\s*=\s*"')) { [void]$set.Add($m.Groups[1].Value) }
+    }
+    foreach ($f in @(Get-ChildItem -LiteralPath $Root -Filter '*.bat' -File)) {
+        foreach ($m in [regex]::Matches([IO.File]::ReadAllText($f.FullName), 'blob=([A-Za-z0-9_]+)')) { [void]$set.Add($m.Groups[1].Value) }
+    }
+    return ,@($set)
+}
+
+function Get-BlobFamily([string]$b) { if ($b -match '^(tls|quic|stun|zero|fake|ACTIVE)') { return $Matches[1] }; return $b }
+
+function Load-Builder([string]$name, [string]$text = $null) {
+    $script:BldLoading = $true
+    try {
+        if ($text) { $script:Bld = ConvertFrom-StrategyText $text $name }
+        else { $script:Bld = Read-Strategy (Join-Path $Root ($name + '.bat')) }
+        $names = @($script:Bld.Profiles | ForEach-Object { $_.Name })
+        $ui.BldProfile.ItemsSource = $names
+        $script:BldProfile = $null
+        $pick = $names | Where-Object { $_ -match 'Youtube' } | Select-Object -First 1
+        if (-not $pick -and $names.Count) { $pick = $names[0] }
+        $ui.BldProfile.SelectedItem = $pick
+        Show-BuilderProfile $pick
+        if ($name -match '^general \(CUSTOM (.+)\)$') { $ui.BldName.Text = $Matches[1]; $ui.BtnBldDelete.IsEnabled = (-not $text) }
+        else { $ui.BldName.Text = ''; $ui.BtnBldDelete.IsEnabled = $false }
+    } finally { $script:BldLoading = $false }
+}
+
+function Show-BuilderProfile([string]$p) {
+    $script:BldProfile = $p
+    if (-not $p) { $ui.BldEditor.Text = ''; return }
+    $ui.BldEditor.Text = (@(Get-ProfileActions $script:Bld $p) -join "`r`n")
+}
+
+function Commit-Builder {
+    if (-not $script:Bld -or -not $script:BldProfile) { return $true }
+    $lines = @($ui.BldEditor.Text -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    try { Set-ProfileActions $script:Bld $script:BldProfile $lines; return $true }
+    catch { Write-Log $_.Exception.Message; Show-Toast 'ОШИБКА!' 'строка не принята — см. лог' $true; return $false }
+}
+
+function Invoke-BuilderQuick {
+    $seq = $ui.BldSeqovl.Text.Trim(); $rep = $ui.BldRepeats.Text.Trim(); $pos = $ui.BldPos.Text.Trim(); $blob = [string]$ui.BldBlob.SelectedItem
+    if ($seq -and $seq -notmatch '^\d{1,4}$') { Show-Toast 'ОШИБКА!' 'seqovl — число, например 568' $true; return }
+    if ($rep -and $rep -notmatch '^\d{1,2}$') { Show-Toast 'ОШИБКА!' 'repeats — число 1-99' $true; return }
+    if ($pos -and $pos -notmatch '^[a-z0-9,+\-]+$') { Show-Toast 'ОШИБКА!' 'pos: например 1 или 2,midsld' $true; return }
+    $fam = $null; if ($blob) { $fam = Get-BlobFamily $blob }
+    $n = 0
+    $out = foreach ($line in ($ui.BldEditor.Text -split "`r?`n")) {
+        $l = $line.Trim()
+        if ($l -like '--lua-desync=*') {
+            $d = $l.Substring(13); $o = $d
+            if ($seq) { $d = Set-DesyncParam $d 'seqovl' $seq }
+            if ($rep -and $d -like 'fake:*') { $d = Set-DesyncParam $d 'repeats' $rep }
+            if ($pos -and $d -match '^(multisplit|multidisorder|fakedsplit|fakeddisorder):') { $d = Set-DesyncParam $d 'pos' $pos }
+            if ($blob) {
+                if ($d -match '(?<=:)blob=([A-Za-z0-9_]+)' -and (Get-BlobFamily $Matches[1]) -eq $fam) { $d = [regex]::Replace($d, '(?<=:)blob=[A-Za-z0-9_]+', "blob=$blob") }
+                if ($fam -eq 'tls') { $d = [regex]::Replace($d, '(?<=:)seqovl_pattern=tls_[A-Za-z0-9_]+', "seqovl_pattern=$blob") }
+            }
+            if ($d -ne $o) { $n++ }
+            '--lua-desync=' + $d
+        } elseif ($l) { $l }
+    }
+    $ui.BldEditor.Text = (@($out) -join "`r`n")
+    if ($n) { Show-Toast 'ПОДСТАВЛЕНО!' "строк изменено: $n" } else { Show-Toast 'НЕЧЕГО МЕНЯТЬ' 'в профиле нет таких параметров' $true }
+}
+
+function Get-BuilderTarget {
+    $nick = $ui.BldName.Text.Trim()
+    if ($nick -notmatch '^[A-Za-z0-9][A-Za-z0-9 _-]{0,23}$') { Show-Toast 'ИМЯ?' 'латиница, цифры, пробел, _ или -' $true; return $null }
+    return "general (CUSTOM $nick)"
+}
+
+function Save-Builder([bool]$run) {
+    if (-not $script:Bld) { return }
+    if (-not (Commit-Builder)) { return }
+    $name = Get-BuilderTarget
+    if (-not $name) { return }
+    $path = Join-Path $Root "$name.bat"
+    $existed = Test-Path -LiteralPath $path
+    Save-Strategy $script:Bld $path
+    $script:Bld.Name = $name; $script:Bld.Path = $path
+    Write-Log ("Стратегия {0}: {1}" -f $(if ($existed) { 'перезаписана' } else { 'сохранена' }), $name)
+    $null = Refresh-StrategyLists
+    $script:BldLoading = $true; $ui.BldBase.SelectedItem = $name; $script:BldLoading = $false
+    $ui.BtnBldDelete.IsEnabled = $true
+    $ui.StrategyList.SelectedItem = $name
+    if ($run) { Start-Strategy $name } else { Show-Toast 'СОХРАНЕНО!' $name }
+}
+
+function Test-Builder {
+    if (-not $script:Bld) { return }
+    if (-not (Commit-Builder)) { return }
+    $copy = New-StrategyRunCopy (Get-StrategyText $script:Bld) 'check'
+    Start-Async 'Проверка стратегии (winws2 --dry-run)' { Invoke-Cmd ('"' + $Path + '"') } @{ Path = $copy } {
+        param($res, $errs, $ctx)
+        Remove-Item -LiteralPath $ctx -Force -ErrorAction SilentlyContinue
+        foreach ($e in $errs) { Write-Log $e }
+        if (-not $res) { Show-Toast 'ОШИБКА!' 'проверка не запустилась' $true; return }
+        $out = ($res.Out -split "`r?`n" | Where-Object { $_ -and $_ -notmatch 'is ALREADY RUNNING|^\s*$' }) -join "`r`n"
+        if ($out) { Write-Log $out }
+        if ($res.Code -eq 0) { Show-Toast 'ВЕРНО!' 'winws2 принял параметры' } else { Show-Toast 'ОШИБКА!' "winws2: код $($res.Code), см. лог" $true }
+    } $copy
+}
+
 # ---------------------------------------------------------------- navigation
 $Sections = [ordered]@{
     NavLaunch   = 'PanelLaunch'
+    NavTune     = 'PanelTune'
+    NavBuilder  = 'PanelBuilder'
+    NavLists    = 'PanelLists'
     NavService  = 'PanelService'
     NavSettings = 'PanelSettings'
     NavUpdates  = 'PanelUpdates'
@@ -1717,6 +2378,12 @@ function Show-Section([string]$nav) {
     $tt2.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, $a2)
 
     if ($nav -eq 'NavService') { Refresh-Status -Full }
+    if ($nav -eq 'NavLists') { Load-ListsPanel }
+    if ($nav -eq 'NavTune') { Load-TuneTargets; if (-not $ui.TuneBase.SelectedItem) { $ui.TuneBase.SelectedItem = $ui.StrategyList.SelectedItem } }
+    if ($nav -eq 'NavBuilder' -and -not $script:Bld) {
+        $pick = $ui.StrategyList.SelectedItem
+        if ($pick) { $ui.BldBase.SelectedItem = $pick }
+    }
     if ($nav -eq 'NavSettings' -or $nav -eq 'NavUpdates') { Load-Settings }
 }
 
@@ -1763,6 +2430,79 @@ $ui.BtnInstall.Add_Click({
 })
 
 $ui.BtnRefresh.Add_Click({ Refresh-Status -Full; Write-Log 'Статус обновлён.' })
+$ui.BtnRunLog.Add_Click({ $s = Get-SelectedStrategy; if ($s) { Start-Strategy $s -WithLog } })
+
+# lists
+$ui.BtnListsSave.Add_Click({ Save-ListsPanel })
+$ui.BtnListsRestart.Add_Click({ Restart-Current })
+$ui.BtnGoGameFilter.Add_Click({ $ui.NavSettings.IsChecked = $true })
+
+# tune
+$ui.TuneModeParams.Add_Checked({ $ui.TuneBase.IsEnabled = $true; if (-not $ui.TuneBase.SelectedItem) { $ui.TuneBase.SelectedItem = $ui.StrategyList.SelectedItem } })
+$ui.TuneModeAll.Add_Checked({ $ui.TuneBase.IsEnabled = $false })
+$ui.BtnTuneStart.Add_Click({
+    if ((Get-SvcState 'zapret') -eq 'Running') {
+        Ask-Confirm 'Работает служба zapret. На время подбора она будет приостановлена и потом запущена снова. Продолжить?' { Start-Tune }
+    } else { Start-Tune }
+})
+$ui.BtnTuneStop.Add_Click({ if ($script:TuneSync) { $script:TuneSync.Cancel = $true; Write-Log 'Останавливаю подбор после текущего варианта...' } })
+$ui.BtnTuneRun.Add_Click({ $n = Get-TuneBestStrategy; if ($n) { $ui.StrategyList.SelectedItem = $n; Start-Strategy $n } })
+$ui.BtnTuneInstall.Add_Click({
+    $n = Get-TuneBestStrategy
+    if ($n) { Ask-Confirm "Установить «$n» как службу?" { Install-Strategy (Get-TuneBestStrategy) } }
+})
+$ui.BtnTuneEdit.Add_Click({
+    $res = $script:TuneResult
+    if (-not $res -or -not $res.Best) { return }
+    $ui.NavBuilder.IsChecked = $true
+    if ($res.Mode -eq 'all') { $ui.BldBase.SelectedItem = $res.Best.Label }
+    else {
+        $script:BldLoading = $true; $ui.BldBase.SelectedItem = $null; $script:BldLoading = $false
+        Load-Builder ("general (CUSTOM AUTO)") $res.Best.Text
+        $ui.BldName.Text = 'AUTO'
+        Write-Log "В конструкторе: лучший вариант подбора ($($res.Best.Label)). Дайте имя и сохраните."
+    }
+})
+$ui.BtnTuneReport.Add_Click({ if ($script:TuneResult -and $script:TuneResult.Report) { Start-Process notepad.exe -ArgumentList ('"' + $script:TuneResult.Report + '"') | Out-Null } })
+
+# builder
+$ui.BldBase.Add_SelectionChanged({
+    if ($script:BldLoading) { return }
+    $n = [string]$ui.BldBase.SelectedItem
+    if ($n) { Load-Builder $n; Update-Busy }
+})
+$ui.BldProfile.Add_SelectionChanged({
+    if ($script:BldLoading) { return }
+    $new = [string]$ui.BldProfile.SelectedItem
+    if ($new -eq $script:BldProfile) { return }
+    if (-not (Commit-Builder)) {
+        $script:BldLoading = $true; $ui.BldProfile.SelectedItem = $script:BldProfile; $script:BldLoading = $false
+        return
+    }
+    Show-BuilderProfile $new
+})
+$ui.BtnBldApply.Add_Click({ Invoke-BuilderQuick })
+$ui.BtnBldCheck.Add_Click({ Test-Builder })
+$ui.BtnBldSave.Add_Click({ Save-Builder $false })
+$ui.BtnBldSaveRun.Add_Click({ Save-Builder $true })
+$ui.BtnBldDelete.Add_Click({
+    $n = $script:Bld.Name
+    if ($n -notlike 'general (CUSTOM*') { return }
+    Ask-Confirm "Удалить свою стратегию «$n»?" {
+        $n = $script:Bld.Name
+        if ((Get-InstalledStrategy) -eq $n -and (Get-SvcState 'zapret')) { Show-Toast 'СТОП!' 'она установлена службой' $true; return }
+        Remove-Item -LiteralPath (Join-Path $Root "$n.bat") -Force -ErrorAction SilentlyContinue
+        Write-Log "Удалена стратегия: $n"
+        $script:Bld = $null
+        $names = Refresh-StrategyLists
+        if ($names.Count) { $ui.BldBase.SelectedItem = $names[0] }
+        Show-Toast 'УДАЛЕНО' $n
+    }
+})
+$ui.BtnLogs.Add_Click({
+    if (-not (Test-Path -LiteralPath $LogDir)) { New-Item -ItemType Directory -Path $LogDir -Force | Out-Null }
+    Start-Process explorer.exe -ArgumentList ('"' + $LogDir + '"') | Out-Null
+})
 $ui.BtnRestart.Add_Click({ Restart-Current })
 $ui.BtnRestart2.Add_Click({ Restart-Current })
 $ui.BtnRemove.Add_Click({ Ask-Confirm 'Удалить службы zapret и WinDivert и остановить winws2?' { Remove-Services } })
@@ -1874,7 +2614,7 @@ $window.Dispatcher.Add_UnhandledException({
 # ---------------------------------------------------------------- timers
 $jobTimer = New-Object System.Windows.Threading.DispatcherTimer
 $jobTimer.Interval = [TimeSpan]::FromMilliseconds(150)
-$jobTimer.Add_Tick({ Complete-Jobs; Check-Launch })
+$jobTimer.Add_Tick({ Update-TuneProgress; Complete-Jobs; Check-Launch })
 $jobTimer.Start()
 
 $statusTimer = New-Object System.Windows.Threading.DispatcherTimer
@@ -1894,8 +2634,10 @@ try { Ensure-UserLists } catch { }
 $ui.VersionText.Text = "ZAPRET-DISCORD-YOUTUBE v$LocalVersion  //  P5R UI"
 $ui.VerLocal.Text = $LocalVersion
 
-$strategies = @(Get-Strategies)
-$ui.StrategyList.ItemsSource = $strategies
+try { Remove-StrategyRunCopies } catch { }
+try { $u = Read-UserList; $null = Write-UserList $u.Custom $u.Enabled } catch { Write-Log ('Списки: ' + $_.Exception.Message) }
+$ui.BldBlob.ItemsSource = @(Get-BlobNames)
+$strategies = @(Refresh-StrategyLists)
 $preselect = Get-InstalledStrategy
 if (-not $preselect) { $preselect = Get-ManualStrategy }
 if ($preselect -and ($strategies -contains $preselect)) { $ui.StrategyList.SelectedItem = $preselect }

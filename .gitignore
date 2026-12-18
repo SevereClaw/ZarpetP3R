@@ -4,3 +4,7 @@ utils/game_filter.enabled
 utils/youtube_ws.enabled
 lists/*-user.txt
 /dist/
+utils/logs/
+general (CUSTOM*).bat
+service-tmp-*.bat
+utils/test results/

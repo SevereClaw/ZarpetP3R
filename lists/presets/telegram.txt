@@ -1,0 +1,14 @@
+# name: Telegram
+# info: Веб-версия, t.me, Telegraph, загрузка медиа в браузере. Само приложение ходит по MTProto на IP Telegram — доменный обход его почти не ускоряет.
+# test: TelegramWeb = https://web.telegram.org
+# test: TelegramMe = https://t.me
+telegram.org
+t.me
+telegram.me
+telegra.ph
+telesco.pe
+tdesktop.com
+cdn-telegram.org
+telegram-cdn.org
+graph.org
+fragment.com

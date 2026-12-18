@@ -1,0 +1,19 @@
+# name: Instagram / Facebook
+# info: Instagram, Facebook, Threads, Messenger и их CDN. Нужен защищённый DNS (DoH): без него сайты Meta не откроются даже с обходом.
+# test: Instagram = https://www.instagram.com
+# test: InstagramCDN = https://static.cdninstagram.com
+# test: Facebook = https://www.facebook.com
+instagram.com
+cdninstagram.com
+instagr.am
+ig.me
+facebook.com
+facebook.net
+fbcdn.net
+fbsbx.com
+fb.com
+fb.me
+threads.net
+threads.com
+messenger.com
+meta.com

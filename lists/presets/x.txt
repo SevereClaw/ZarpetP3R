@@ -1,0 +1,12 @@
+# name: X (Twitter)
+# info: x.com, twitter.com, картинки и видео twimg, короткие ссылки t.co. Нужен защищённый DNS (DoH).
+# test: XWeb = https://x.com
+# test: XImages = https://abs.twimg.com
+x.com
+twitter.com
+twimg.com
+t.co
+twitter.co
+tweetdeck.com
+pscp.tv
+periscope.tv

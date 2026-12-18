@@ -1,0 +1,8 @@
+# name: Roblox
+# info: Сайт, лаунчер и CDN Roblox. Сам игровой трафик (UDP) обходится через Game Filter в НАСТРОЙКАХ.
+# test: Roblox = https://www.roblox.com
+# test: RobloxCDN = https://setup.rbxcdn.com
+roblox.com
+rbxcdn.com
+rbx.com
+robloxlabs.com

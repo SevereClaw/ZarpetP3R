@@ -1,5 +1,5 @@
 @echo off
-set "LOCAL_VERSION=2.0.0-p5r.2"
+set "LOCAL_VERSION=2.0.0-p5r.3"
 
 :: External commands
 if "%~1"=="status_zapret" (
@@ -107,12 +107,16 @@ echo.
 echo   :: TOOLS
 echo      12. Run Diagnostics
 echo      13. Run Tests
+echo      14. Auto-select Strategy
+echo      15. Open GUI
+echo      16. Edit User Lists
+echo      17. Open Logs Folder
 echo.
 echo   ----------------------------------------
 echo      0. Exit
 echo.
 
-set /p "menu_choice=   Select option (0-13): "
+set /p "menu_choice=   Select option (0-17): "
 
 if "%menu_choice%"=="1" goto service_install
 if "%menu_choice%"=="2" goto service_remove
@@ -127,6 +131,10 @@ if "%menu_choice%"=="10" goto hosts_update
 if "%menu_choice%"=="11" goto service_check_updates
 if "%menu_choice%"=="12" goto service_diagnostics
 if "%menu_choice%"=="13" goto run_tests
+if "%menu_choice%"=="14" goto auto_tune
+if "%menu_choice%"=="15" goto open_gui
+if "%menu_choice%"=="16" goto edit_user_lists
+if "%menu_choice%"=="17" goto open_logs
 if "%menu_choice%"=="0" exit /b
 goto menu
 
@@ -1293,6 +1301,40 @@ goto menu
 
 
 :: RUN TESTS =============================
+:: AUTO TUNE =========================
+:auto_tune
+if not exist "%~dp0utils\autotune.ps1" (
+    call :PrintRed "utils\autotune.ps1 not found"
+    pause
+    goto menu
+)
+start "ZarpetP3R autotune" powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0utils\autotune.ps1" -Console
+goto menu
+
+:: OPEN GUI ==========================
+:open_gui
+if exist "%~dp0ZarpetP3R.exe" (
+    start "" "%~dp0ZarpetP3R.exe"
+) else (
+    start "" "%~dp0service-gui.bat"
+)
+goto menu
+
+:: USER LISTS ========================
+:edit_user_lists
+call :load_user_lists
+start "" notepad "%~dp0lists\list-general-user.txt"
+start "" notepad "%~dp0lists\list-exclude-user.txt"
+call :PrintYellow "Restart zapret after saving the lists"
+pause
+goto menu
+
+:: LOGS ==============================
+:open_logs
+if not exist "%~dp0utils\logs" mkdir "%~dp0utils\logs"
+start "" explorer "%~dp0utils\logs"
+goto menu
+
 :run_tests
 chcp 437 >nul
 cls
