@@ -14,7 +14,17 @@ jobs:
   release:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout cannot fetch SHA-256 repositories (this one is), so clone with git directly.
+      - name: Checkout (SHA-256 repo)
+        shell: pwsh
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          git fetch --depth 1 origin "${{ github.sha }}"
+          if ($LASTEXITCODE -ne 0) { git fetch --depth 1 origin "${{ github.ref }}" }
+          git checkout --force FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          git log -1 --oneline
 
       - name: Build ZarpetP3R.exe and zip
         id: build
