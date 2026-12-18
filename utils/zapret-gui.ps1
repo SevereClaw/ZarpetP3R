@@ -5,7 +5,8 @@
 param(
     [switch]$Updated,
     [string]$ResumeService = '',
-    [string]$ResumeManual = ''
+    [string]$ResumeManual = '',
+    [switch]$Tray
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,6 +25,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     if ($Updated) { $argLine += ' -Updated' }
     if ($ResumeService) { $argLine += ' -ResumeService "' + $ResumeService + '"' }
     if ($ResumeManual) { $argLine += ' -ResumeManual "' + $ResumeManual + '"' }
+    if ($Tray) { $argLine += ' -Tray' }
     try { Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -Verb RunAs | Out-Null } catch { }
     exit
 }
@@ -49,6 +51,17 @@ try {
     $m = Select-String -LiteralPath $ServiceBat -Pattern 'set "LOCAL_VERSION=([^"]+)"' | Select-Object -First 1
     if ($m) { $LocalVersion = $m.Matches[0].Groups[1].Value }
 } catch { }
+
+$UpdaterLib = Join-Path $Utils 'updater.ps1'
+if (-not (Test-Path -LiteralPath $UpdaterLib)) {
+    Show-FatalError "Не найден utils\updater.ps1. Распакуйте архив целиком."
+    exit 1
+}
+. $UpdaterLib -LibraryOnly
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+# tells the background updater that the GUI is open (it then leaves updates to us)
+$script:GuiMutex = $null
+try { $script:GuiMutex = New-Object System.Threading.Mutex($false, $ZUpdMutex) } catch { }
 
 $AutoTuneLib = Join-Path $Utils 'autotune.ps1'
 if (-not (Test-Path -LiteralPath $AutoTuneLib)) {
@@ -867,11 +880,13 @@ $xaml = @'
                 <Border Style="{StaticResource P5Label}">
                   <TextBlock Style="{StaticResource P5LabelText}" Text="АВТООБНОВЛЕНИЕ"/>
                 </Border>
-                <TextBlock Style="{StaticResource Hint}" Text="При запуске проверяет релизы ZarpetP3R на GitHub и предлагает обновиться в один клик. Ваши списки, настройки и выбранные фейки сохраняются, служба переустанавливается с той же стратегией."/>
+                <TextBlock Style="{StaticResource Hint}" Text="САМО — ставит новые версии без вопросов: при запуске, раз в 6 часов пока окно открыто или свёрнуто в трей, и раз в день фоновой задачей Windows, даже если программа закрыта (служба переустанавливается с той же стратегией). СПРАШИВАТЬ — только предлагает. Списки, настройки, фейки и свои стратегии сохраняются."/>
                 <WrapPanel>
-                  <RadioButton x:Name="UpdOn" GroupName="Upd" Style="{StaticResource P5Chip}" Content="ВКЛ"/>
+                  <RadioButton x:Name="UpdAuto" GroupName="Upd" Style="{StaticResource P5Chip}" Content="САМО"/>
+                  <RadioButton x:Name="UpdOn" GroupName="Upd" Style="{StaticResource P5Chip}" Content="СПРАШИВАТЬ"/>
                   <RadioButton x:Name="UpdOff" GroupName="Upd" Style="{StaticResource P5Chip}" Content="ВЫКЛ"/>
                 </WrapPanel>
+                <TextBlock x:Name="UpdTaskInfo" Style="{StaticResource Hint}" Text=""/>
                 <Border Style="{StaticResource P5Label}">
                   <TextBlock Style="{StaticResource P5LabelText}" Text="СПИСКИ"/>
                 </Border>
@@ -1384,7 +1399,8 @@ function Load-Settings {
 
         switch (Get-WsMode) { 'ws-fake' { $ui.WsFake.IsChecked = $true } 'ws-disorder' { $ui.WsDisorder.IsChecked = $true } 'ws-disorder2' { $ui.WsDisorder2.IsChecked = $true } default { $ui.WsDisabled.IsChecked = $true } }
 
-        if (Test-Path -LiteralPath $UpdFile) { $ui.UpdOn.IsChecked = $true } else { $ui.UpdOff.IsChecked = $true }
+        switch (Get-ZUpdateMode $UpdFile) { 'auto' { $ui.UpdAuto.IsChecked = $true } 'ask' { $ui.UpdOn.IsChecked = $true } default { $ui.UpdOff.IsChecked = $true } }
+        Update-TaskInfo
 
         $script:Fakes = Get-Fakes
         $names = @($script:Fakes | ForEach-Object { $_.Name })
@@ -1701,21 +1717,8 @@ $HostsUrl    = 'https://raw.githubusercontent.com/Flowseal/zapret-discord-youtub
 $script:Release = $null
 
 # 1 if $a is newer than $b, -1 if older, 0 if equal ("2.0.0-p5r.2" -> 2,0,0,2)
-function Compare-AppVersion([string]$a, [string]$b) {
-    $pa = @([regex]::Matches(($a -replace '(?i)p5r', ''), '\d+') | ForEach-Object { [int64]$_.Value })
-    $pb = @([regex]::Matches(($b -replace '(?i)p5r', ''), '\d+') | ForEach-Object { [int64]$_.Value })
-    $n = [Math]::Max($pa.Count, $pb.Count)
-    for ($i = 0; $i -lt $n; $i++) {
-        $x = 0; $y = 0
-        if ($i -lt $pa.Count) { $x = $pa[$i] }
-        if ($i -lt $pb.Count) { $y = $pb[$i] }
-        if ($x -gt $y) { return 1 }
-        if ($x -lt $y) { return -1 }
-    }
-    return 0
-}
-
-function Check-Version([bool]$Silent = $false) {
+# $Mode: manual (button) | startup | timer (periodic, quiet on errors)
+function Check-Version([string]$Mode = 'manual') {
     $work = {
         $res = [ordered]@{ Tag = $null; Version = $null; ZipUrl = $null; ZipName = $null; Digest = $null; Notes = ''; Upstream = $null; Error = $null }
         try {
@@ -1749,7 +1752,7 @@ function Check-Version([bool]$Silent = $false) {
             $ui.VerRemote.Text = '???'
             $ui.UpdInfo.Text = 'Не удалось проверить: ' + $res.Error
             Write-Log ('Проверка обновлений: ' + $res.Error)
-            if (-not $silent) { Show-Toast 'ОШИБКА!' 'GitHub не ответил' $true }
+            if ($silent -eq 'manual') { Show-Toast 'ОШИБКА!' 'GitHub не ответил' $true }
             return
         }
         $ui.VerRemote.Text = $res.Version
@@ -1761,10 +1764,24 @@ function Check-Version([bool]$Silent = $false) {
             $ui.UpdateBadge.Visibility = 'Visible'
             Update-Busy
             Write-Log "Доступна новая версия ZarpetP3R: $($res.Version)"
-            if ($silent) {
-                Ask-Confirm "Вышла ZarpetP3R $($res.Version) (у вас $LocalVersion). Обновить сейчас? Настройки и списки сохранятся, служба перезапустится." { Start-AppUpdate }
-            } else {
+            if ($silent -eq 'manual') {
                 Show-Toast 'НОВАЯ ВЕРСИЯ!' $res.Version
+            } elseif ((Get-ZUpdateMode $UpdFile) -eq 'auto') {
+                if ($script:Jobs.Count -le 1 -and -not $script:TuneSync) {
+                    Write-Log "Автообновление: ставлю $($res.Version)"
+                    Show-TrayTip 'ZarpetP3R' "Обновляюсь до $($res.Version)..."
+                    Start-AppUpdate
+                } else {
+                    Write-Log 'Автообновление отложено: идёт другая операция. Повторю позже.'
+                }
+            } elseif ($script:AskedVersion -ne $res.Version) {
+                $script:AskedVersion = $res.Version
+                $question = "Вышла ZarpetP3R $($res.Version) (у вас $LocalVersion). Обновить сейчас? Настройки и списки сохранятся, служба перезапустится."
+                if ($window.IsVisible) { Ask-Confirm $question { Start-AppUpdate } }
+                else {
+                    $script:PendingAsk = $question
+                    Show-TrayTip 'Новая версия ZarpetP3R' "Вышла $($res.Version). Нажмите, чтобы обновить."
+                }
             }
         } elseif ($cmp -gt 0) {
             $ui.UpdInfo.Text = "Есть версия $($res.Version), но к релизу не приложен .zip — скачайте со страницы релизов."
@@ -1773,77 +1790,15 @@ function Check-Version([bool]$Silent = $false) {
             $ui.UpdateBadge.Visibility = 'Collapsed'
             Update-Busy
             $ui.UpdInfo.Text = "У вас последняя версия ($LocalVersion)."
-            if (-not $silent) { Show-Toast 'АКТУАЛЬНО!' "версия $LocalVersion" }
+            if ($silent -eq 'manual') { Show-Toast 'АКТУАЛЬНО!' "версия $LocalVersion" }
             Write-Log "Установлена последняя версия: $LocalVersion"
         }
-    } $Silent
+    } $Mode
 }
 
 $UpdateWork = {
-    $log = New-Object System.Text.StringBuilder
-    $tmp = Join-Path $env:TEMP ('zarpet-update-' + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $tmp -Force | Out-Null
-    try {
-        $zip = Join-Path $tmp 'update.zip'
-        Invoke-WebRequest -Uri $ZipUrl -OutFile $zip -UseBasicParsing -TimeoutSec 180
-        if (-not (Test-Path -LiteralPath $zip) -or (Get-Item -LiteralPath $zip).Length -lt 100000) { throw 'Архив обновления не скачался' }
-        if ($Digest -and $Digest -match '^sha256:([0-9a-fA-F]{64})$') {
-            $want = $Matches[1].ToUpper()
-            $got = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-            if ($got -ne $want) { throw "Контрольная сумма архива не совпала ($got)" }
-            [void]$log.AppendLine('SHA-256 архива совпадает с GitHub')
-        }
-
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        $ex = Join-Path $tmp 'x'
-        [IO.Compression.ZipFile]::ExtractToDirectory($zip, $ex)
-        $svcBat = Get-ChildItem -LiteralPath $ex -Recurse -Filter 'service.bat' -File | Select-Object -First 1
-        if (-not $svcBat) { throw 'В архиве нет service.bat' }
-        $src = $svcBat.DirectoryName
-        foreach ($must in @('bin\winws2.exe', 'utils\zapret-gui.ps1')) {
-            if (-not (Test-Path -LiteralPath (Join-Path $src $must))) { throw "В архиве нет $must" }
-        }
-
-        # stop the bypass: files in bin are locked while winws2/WinDivert run
-        foreach ($c in @('net stop zapret', 'sc delete zapret', 'taskkill /IM winws.exe /IM winws2.exe /F',
-                         'net stop WinDivert', 'sc delete WinDivert', 'net stop WinDivert14', 'sc delete WinDivert14')) {
-            $null = Invoke-Cmd $c
-        }
-        [void]$log.AppendLine('Обход остановлен, службы удалены на время обновления')
-        Start-Sleep -Milliseconds 1200
-
-        # user state that must survive an update
-        $preserve = @('lists\ipset-all.txt', 'lists\ipset-all.txt.backup', 'bin\ACTIVE_DISCORD_UDP.bin', 'bin\ACTIVE_GAME_UDP.bin',
-                      'lists\list-general-user.txt', 'lists\list-exclude-user.txt', 'lists\ipset-exclude-user.txt')
-        $copied = 0; $failed = @()
-        foreach ($f in @(Get-ChildItem -LiteralPath $src -Recurse -File)) {
-            $rel = $f.FullName.Substring($src.Length).TrimStart('\')
-            $dst = Join-Path $Root $rel
-            if (($preserve -contains $rel) -and (Test-Path -LiteralPath $dst)) { continue }
-            if ($rel -eq 'utils\check_updates.enabled' -and -not (Test-Path -LiteralPath $dst)) { continue }  # user turned it off
-            $dir = Split-Path -Parent $dst
-            if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-            $ok = $false
-            for ($i = 0; $i -lt 6 -and -not $ok; $i++) {
-                try { Copy-Item -LiteralPath $f.FullName -Destination $dst -Force -ErrorAction Stop; $ok = $true }
-                catch { Start-Sleep -Milliseconds 700 }
-            }
-            if ($ok) { $copied++ } else { $failed += $rel }
-        }
-        [void]$log.AppendLine("Обновлено файлов: $copied")
-
-        # strategies removed upstream
-        $newBats = @(Get-ChildItem -LiteralPath $src -Filter '*.bat' -File | ForEach-Object { $_.Name })
-        foreach ($b in @(Get-ChildItem -LiteralPath $Root -Filter '*.bat' -File)) {
-            if ($b.Name -notlike 'service*' -and $b.Name -notlike 'general (CUSTOM*' -and $newBats -notcontains $b.Name) {
-                Remove-Item -LiteralPath $b.FullName -Force -ErrorAction SilentlyContinue
-                [void]$log.AppendLine("Удалена устаревшая стратегия: $($b.Name)")
-            }
-        }
-        [pscustomobject]@{ Ok = ($failed.Count -eq 0); Failed = $failed; Log = $log.ToString() }
-    } finally {
-        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
-    }
+    . (Join-Path $Root 'utils\updater.ps1') -LibraryOnly
+    Invoke-ZarpetUpdateFiles $Root $ZipUrl $Digest
 }
 
 function Resume-AfterFailedUpdate($ctx) {
@@ -1876,9 +1831,11 @@ function Start-AppUpdate {
         $argLine = '-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "' + (Join-Path $Utils 'zapret-gui.ps1') + '" -Updated'
         if ($ctx.Service) { $argLine += ' -ResumeService "' + $ctx.Service + '"' }
         elseif ($ctx.Manual) { $argLine += ' -ResumeManual "' + $ctx.Manual + '"' }
+        if (-not $window.IsVisible) { $argLine += ' -Tray' }
         Write-Log 'Перезапуск интерфейса...'
+        try { if ($script:GuiMutex) { $script:GuiMutex.Dispose(); $script:GuiMutex = $null } } catch { }
         Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -WorkingDirectory $Root -WindowStyle Hidden | Out-Null
-        $window.Close()
+        Exit-App
     } $ctx
 }
 
@@ -2404,8 +2361,8 @@ foreach ($k in $Sections.Keys) {
 
 # ---------------------------------------------------------------- wiring
 $window.Add_MouseLeftButtonDown({ try { $window.DragMove() } catch { } })
-$ui.BtnClose.Add_Click({ $window.Close() })
-$ui.BtnMin.Add_Click({ $window.WindowState = 'Minimized' })
+$ui.BtnClose.Add_Click({ Exit-App })
+$ui.BtnMin.Add_Click({ Hide-ToTray })
 
 $ui.BtnNo.Add_Click({ $ui.Confirm.Visibility = 'Collapsed'; $script:ConfirmYes = $null })
 $ui.BtnYes.Add_Click({
@@ -2558,16 +2515,28 @@ foreach ($n in @('WsDisabled', 'WsFake', 'WsDisorder', 'WsDisorder2')) {
     })
 }
 
-$ui.UpdOn.Add_Checked({
-    if ($script:Loading) { return }
-    [IO.File]::WriteAllText($UpdFile, "ENABLED`r`n", [Text.Encoding]::ASCII)
-    Write-Log 'Автопроверка обновлений включена.'
-})
-$ui.UpdOff.Add_Checked({
-    if ($script:Loading) { return }
-    Remove-Item -LiteralPath $UpdFile -Force -ErrorAction SilentlyContinue
-    Write-Log 'Автопроверка обновлений выключена.'
-})
+function Update-TaskInfo {
+    $t = $null
+    try { $t = Get-ZUpdateTaskScript } catch { }
+    if ($null -eq $t) { $ui.UpdTaskInfo.Text = 'Фоновая задача Windows: нет.' }
+    else { $ui.UpdTaskInfo.Text = 'Фоновая задача Windows «' + $ZUpdTask + '»: включена (ежедневно и после загрузки). Лог — utils\logs\updater.log.' }
+}
+
+function Set-UpdateMode([string]$mode) {
+    Set-ZUpdateMode $mode $UpdFile
+    if ($mode -eq 'auto') {
+        try { Register-ZUpdateTask $Root; Write-Log 'Автообновление: САМО. Фоновая задача Windows создана.' }
+        catch { Write-Log ('Не удалось создать фоновую задачу: ' + $_.Exception.Message) }
+        Check-Version 'startup'
+    } else {
+        try { if (Unregister-ZUpdateTask) { Write-Log 'Фоновая задача обновления удалена.' } } catch { }
+        if ($mode -eq 'ask') { Write-Log 'Автообновление: СПРАШИВАТЬ.' } else { Write-Log 'Автообновление выключено.' }
+    }
+    Update-TaskInfo
+}
+$ui.UpdAuto.Add_Checked({ if (-not $script:Loading) { Set-UpdateMode 'auto' } })
+$ui.UpdOn.Add_Checked({ if (-not $script:Loading) { Set-UpdateMode 'ask' } })
+$ui.UpdOff.Add_Checked({ if (-not $script:Loading) { Set-UpdateMode 'off' } })
 
 $ui.BtnFakeSave.Add_Click({
     $changed = 0
@@ -2584,7 +2553,7 @@ $ui.BtnFakeSave.Add_Click({
     if ($changed) { Show-Toast 'ЗАМЕНЕНО!' "фейков: $changed"; Show-RestartNotice } else { Show-Toast 'БЕЗ ИЗМЕНЕНИЙ' 'уже стоят эти фейки' }
 })
 
-$ui.BtnCheckVer.Add_Click({ Check-Version $false })
+$ui.BtnCheckVer.Add_Click({ Check-Version 'manual' })
 $ui.BtnDoUpdate.Add_Click({
     if ($script:Release) { Ask-Confirm "Обновить ZarpetP3R до $($script:Release.Version)? Обход ненадолго остановится, настройки сохранятся." { Start-AppUpdate } }
 })
@@ -2638,6 +2607,108 @@ $spin.From = 0; $spin.To = 360; $spin.Duration = New-Duration 900
 $spin.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
 $ui.BusySpin.BeginAnimation([System.Windows.Media.RotateTransform]::AngleProperty, $spin)
 
+
+# ---------------------------------------------------------------- tray
+$script:TrayIcon = $null
+$script:TrayHinted = $false
+$script:PendingAsk = $null
+$script:AskedVersion = $null
+
+function Exit-App {
+    try { if ($script:TrayIcon) { $script:TrayIcon.Visible = $false; $script:TrayIcon.Dispose(); $script:TrayIcon = $null } } catch { }
+    $window.Close()
+}
+
+function Show-TrayTip([string]$title, [string]$text, [string]$kind = 'Info') {
+    if (-not $script:TrayIcon -or $window.IsVisible) { return }
+    try { $script:TrayIcon.ShowBalloonTip(5000, $title, $text, [System.Windows.Forms.ToolTipIcon]::$kind) } catch { }
+}
+
+function Show-FromTray {
+    $window.Show()
+    $window.WindowState = 'Normal'
+    $window.Activate() | Out-Null
+    $window.Topmost = $true; $window.Topmost = $false
+    Refresh-Status
+    if ($script:PendingAsk) {
+        $q = $script:PendingAsk; $script:PendingAsk = $null
+        if ($script:Release) { Ask-Confirm $q { Start-AppUpdate } }
+    }
+}
+
+function Hide-ToTray {
+    $window.Hide()
+    if (-not $script:TrayHinted) {
+        $script:TrayHinted = $true
+        Show-TrayTip 'ZarpetP3R в трее' 'Двойной клик по значку — открыть. Правый клик — меню.'
+    }
+}
+
+function Update-TrayMenu {
+    if (-not $script:TrayIcon) { return }
+    $last = $null
+    try { if (Test-Path -LiteralPath $GuiLastFile) { $last = ([IO.File]::ReadAllText($GuiLastFile)).Trim() } } catch { }
+    if (-not $last) { $last = [string]$ui.StrategyList.SelectedItem }
+    $running = @(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -gt 0
+    $svc = Get-SvcState 'zapret'
+    $state = 'выключен'
+    if ($svc -eq 'Running') { $state = 'служба: ' + (Get-InstalledStrategy) } elseif ($running) { $state = 'вручную: ' + (Get-ManualStrategy) }
+    $script:TrayState.Text = 'Обход ' + $state
+    $script:TrayRun.Text = '▶ Запустить: ' + $(if ($last) { $last } else { '—' })
+    $script:TrayRun.Enabled = [bool]$last -and -not $running
+    $script:TrayStop.Enabled = $running -and $svc -ne 'Running'
+    $text = 'ZarpetP3R — обход ' + $state
+    if ($text.Length -gt 63) { $text = $text.Substring(0, 63) }
+    $script:TrayIcon.Text = $text
+}
+
+try {
+    $ni = New-Object System.Windows.Forms.NotifyIcon
+    $icoFile = Join-Path $Utils 'zarpet.ico'
+    if (Test-Path -LiteralPath $icoFile) { $ni.Icon = New-Object System.Drawing.Icon($icoFile) }
+    else { $ni.Icon = [System.Drawing.SystemIcons]::Application }
+    $ni.Text = 'ZarpetP3R'
+    $menu = New-Object System.Windows.Forms.ContextMenuStrip
+    $script:TrayState = $menu.Items.Add('Обход')
+    $script:TrayState.Enabled = $false
+    [void]$menu.Items.Add('-')
+    $miOpen = $menu.Items.Add('Открыть ZarpetP3R')
+    $miOpen.Font = New-Object System.Drawing.Font($miOpen.Font, [System.Drawing.FontStyle]::Bold)
+    $miOpen.Add_Click({ Show-FromTray })
+    $script:TrayRun = $menu.Items.Add('▶ Запустить')
+    $script:TrayRun.Add_Click({
+        $last = $null
+        if (Test-Path -LiteralPath $GuiLastFile) { $last = ([IO.File]::ReadAllText($GuiLastFile)).Trim() }
+        if (-not $last) { $last = [string]$ui.StrategyList.SelectedItem }
+        if ($last) { Start-Strategy $last; Show-TrayTip 'ZarpetP3R' "Запущено: $last" }
+    })
+    $script:TrayStop = $menu.Items.Add('■ Остановить')
+    $script:TrayStop.Add_Click({ Stop-Winws; Write-Log 'Обход остановлен из трея.'; Refresh-Status; Show-TrayTip 'ZarpetP3R' 'Обход остановлен' })
+    $miUpd = $menu.Items.Add('Проверить обновления')
+    $miUpd.Add_Click({ $script:AskedVersion = $null; Check-Version 'startup' })
+    [void]$menu.Items.Add('-')
+    $miExit = $menu.Items.Add('Выход')
+    $miExit.Add_Click({ Exit-App })
+    $menu.Add_Opening({ Update-TrayMenu })
+    $ni.ContextMenuStrip = $menu
+    $ni.Add_MouseDoubleClick({ Show-FromTray })
+    $ni.Add_BalloonTipClicked({ Show-FromTray })
+    $ni.Visible = $true
+    $script:TrayIcon = $ni
+} catch {
+    $script:TrayIcon = $null
+}
+if (-not $script:TrayIcon) {
+    # no tray available: fall back to a normal minimize
+    $ui.BtnMin.Add_Click({ if ($window.IsVisible -eq $false) { $window.Show() }; $window.WindowState = 'Minimized' })
+}
+
+# periodic update check while the app is open or in the tray
+$updTimer = New-Object System.Windows.Threading.DispatcherTimer
+$updTimer.Interval = [TimeSpan]::FromHours(6)
+$updTimer.Add_Tick({ if ((Get-ZUpdateMode $UpdFile) -ne 'off' -and $script:Jobs.Count -eq 0) { Check-Version 'timer' } })
+$updTimer.Start()
+
 # ---------------------------------------------------------------- init
 $ErrorActionPreference = 'Continue'
 try { Ensure-UserLists } catch { }
@@ -2672,10 +2743,28 @@ $window.Add_ContentRendered({
     } elseif ($ResumeManual) {
         if (Test-Path -LiteralPath (Join-Path $Root ($ResumeManual + '.bat'))) { Start-Strategy $ResumeManual }
         else { Write-Log "Стратегии «$ResumeManual» больше нет — выберите другую." }
-    } elseif (Test-Path -LiteralPath $UpdFile) {
-        Check-Version $true
+    } elseif ((Get-ZUpdateMode $UpdFile) -ne 'off') {
+        Check-Version 'startup'
+    }
+    if ((Get-ZUpdateMode $UpdFile) -eq 'auto') {
+        # folder moved or task removed: re-create the background task for this folder
+        try {
+            $ts = Get-ZUpdateTaskScript
+            if ($ts -ne (Join-Path $Utils 'updater.ps1')) { Register-ZUpdateTask $Root; Update-TaskInfo }
+        } catch { }
+    }
+    if ($Tray -and $script:TrayIcon) {
+        Hide-ToTray
+        if ($Updated) { Show-TrayTip 'ZarpetP3R обновлён' "Версия $LocalVersion" }
     }
 })
-$null = $window.ShowDialog()
+$window.Add_Closed({
+    try { if ($script:TrayIcon) { $script:TrayIcon.Visible = $false; $script:TrayIcon.Dispose() } } catch { }
+    try { [System.Windows.Application]::Current.Shutdown() } catch { }
+})
+# Application.Run instead of ShowDialog: the window can hide to the tray without ending the loop
+$app = New-Object System.Windows.Application
+$app.ShutdownMode = 'OnExplicitShutdown'
+$null = $app.Run($window)
 
 foreach ($job in @($script:Jobs)) { try { $job.PS.Stop(); $job.PS.Dispose(); $job.RS.Dispose() } catch { } }

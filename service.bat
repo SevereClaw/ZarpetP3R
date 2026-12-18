@@ -1,5 +1,5 @@
 @echo off
-set "LOCAL_VERSION=2.0.0-p5r.4"
+set "LOCAL_VERSION=2.0.0-p5r.5"
 
 :: External commands
 if "%~1"=="status_zapret" (

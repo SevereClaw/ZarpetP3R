@@ -1,0 +1,39 @@
+name: Sync upstream zapret
+
+# Every day: if Flowseal released a new zapret-discord-youtube, merge it into
+# ZarpetP3R and start the Release workflow. Can also be run by hand.
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout cannot fetch SHA-256 repositories (this one is), so clone with git directly.
+      - name: Checkout (SHA-256 repo)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}"
+          git fetch -q --depth 1 origin main
+          git checkout -q -B main FETCH_HEAD
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git log -1 --oneline
+
+      - name: Merge new upstream release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/sync-upstream.sh
