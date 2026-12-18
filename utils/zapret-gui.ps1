@@ -29,6 +29,11 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
+# Own taskbar button and icon instead of grouping under powershell.exe
+try {
+    Add-Type -Namespace ZarpetP3R -Name Shell -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id);'
+    [void][ZarpetP3R.Shell]::SetCurrentProcessExplicitAppUserModelID('SevereClaw.ZarpetP3R')
+} catch { }
 
 function Show-FatalError([string]$msg) {
     [System.Windows.MessageBox]::Show($msg, 'ZAPRET GUI', 'OK', 'Error') | Out-Null
@@ -84,8 +89,8 @@ $xaml = @'
     <!-- Main menu entries -->
     <Style x:Key="P5Menu" TargetType="RadioButton">
       <Setter Property="Foreground" Value="#F5F3EE"/>
-      <Setter Property="FontFamily" Value="Impact, Arial Black"/>
-      <Setter Property="FontSize" Value="37"/>
+      <Setter Property="FontFamily" Value="Arial Black"/>
+      <Setter Property="FontSize" Value="27"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="HorizontalAlignment" Value="Left"/>
       <Setter Property="GroupName" Value="Nav"/>
@@ -134,8 +139,8 @@ $xaml = @'
       <Setter Property="Foreground" Value="#F5F3EE"/>
       <Setter Property="Background" Value="#0B0B0B"/>
       <Setter Property="BorderBrush" Value="#E1121A"/>
-      <Setter Property="FontFamily" Value="Impact, Arial Black"/>
-      <Setter Property="FontSize" Value="20"/>
+      <Setter Property="FontFamily" Value="Arial Black"/>
+      <Setter Property="FontSize" Value="16"/>
       <Setter Property="Height" Value="46"/>
       <Setter Property="Margin" Value="0,5,8,7"/>
       <Setter Property="Cursor" Value="Hand"/>
@@ -257,8 +262,8 @@ $xaml = @'
     </Style>
     <Style x:Key="P5LabelText" TargetType="TextBlock">
       <Setter Property="Foreground" Value="#F5F3EE"/>
-      <Setter Property="FontFamily" Value="Impact, Arial Black"/>
-      <Setter Property="FontSize" Value="17"/>
+      <Setter Property="FontFamily" Value="Arial Black"/>
+      <Setter Property="FontSize" Value="15"/>
     </Style>
     <Style x:Key="Hint" TargetType="TextBlock">
       <Setter Property="Foreground" Value="#55524D"/>
@@ -532,10 +537,10 @@ $xaml = @'
         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="30,0,0,8">
           <Grid>
             <Grid.RenderTransform><RotateTransform Angle="-3"/></Grid.RenderTransform>
-            <TextBlock x:Name="SectionShadow" Text="ЗАПУСК" FontFamily="Impact, Arial Black" FontSize="64" Foreground="#E1121A">
+            <TextBlock x:Name="SectionShadow" Text="ЗАПУСК" FontFamily="Arial Black" FontSize="48" Foreground="#E1121A">
               <TextBlock.RenderTransform><TranslateTransform X="5" Y="4"/></TextBlock.RenderTransform>
             </TextBlock>
-            <TextBlock x:Name="SectionTitle" Text="ЗАПУСК" FontFamily="Impact, Arial Black" FontSize="64" Foreground="#F5F3EE"/>
+            <TextBlock x:Name="SectionTitle" Text="ЗАПУСК" FontFamily="Arial Black" FontSize="48" Foreground="#F5F3EE"/>
           </Grid>
           <Border Background="#F5F3EE" VerticalAlignment="Bottom" Margin="16,0,0,16" Padding="10,2,14,2">
             <Border.RenderTransform><SkewTransform AngleX="-14"/></Border.RenderTransform>
@@ -567,7 +572,7 @@ $xaml = @'
                        ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
               <StackPanel Grid.Column="1" Grid.RowSpan="2" Margin="18,0,0,0">
                 <TextBlock Text="ЦЕЛЬ" FontFamily="Arial Black" FontSize="12" Foreground="#E1121A"/>
-                <TextBlock x:Name="SelStrategy" Text="—" FontFamily="Impact, Arial Black" FontSize="26" Foreground="#0B0B0B" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                <TextBlock x:Name="SelStrategy" Text="—" FontFamily="Arial Black" FontSize="21" Foreground="#0B0B0B" TextWrapping="Wrap" Margin="0,0,0,10"/>
                 <Button x:Name="BtnRun" Style="{StaticResource P5BtnRed}" Content="▶ ЗАПУСТИТЬ"/>
                 <Button x:Name="BtnStop" Style="{StaticResource P5Btn}" Content="■ ОСТАНОВИТЬ"/>
                 <Button x:Name="BtnInstall" Style="{StaticResource P5Btn}" Content="★ В СЛУЖБУ"/>
@@ -850,11 +855,11 @@ $xaml = @'
                 <StackPanel Orientation="Horizontal">
                   <StackPanel Margin="0,0,40,0">
                     <TextBlock Text="УСТАНОВЛЕНА" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A"/>
-                    <TextBlock x:Name="VerLocal" Text="?" FontFamily="Impact, Arial Black" FontSize="44" Foreground="#0B0B0B"/>
+                    <TextBlock x:Name="VerLocal" Text="?" FontFamily="Arial Black" FontSize="34" Foreground="#0B0B0B"/>
                   </StackPanel>
                   <StackPanel>
                     <TextBlock Text="ПОСЛЕДНИЙ РЕЛИЗ" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A"/>
-                    <TextBlock x:Name="VerRemote" Text="—" FontFamily="Impact, Arial Black" FontSize="44" Foreground="#0B0B0B"/>
+                    <TextBlock x:Name="VerRemote" Text="—" FontFamily="Arial Black" FontSize="34" Foreground="#0B0B0B"/>
                   </StackPanel>
                 </StackPanel>
                 <TextBlock x:Name="UpdInfo" Style="{StaticResource Hint}" Text="Нажмите «ПРОВЕРИТЬ ВЕРСИЮ»."/>
@@ -946,7 +951,7 @@ $xaml = @'
           <Rectangle x:Name="StatusDot" Width="13" Height="13" Fill="#77736C" Margin="0,0,14,0" RenderTransformOrigin="0.5,0.5">
             <Rectangle.RenderTransform><RotateTransform Angle="45"/></Rectangle.RenderTransform>
           </Rectangle>
-          <TextBlock Text="СТАТУС" FontFamily="Impact, Arial Black" FontSize="20" Foreground="#E1121A" Margin="0,0,12,0"/>
+          <TextBlock Text="СТАТУС" FontFamily="Arial Black" FontSize="17" Foreground="#E1121A" Margin="0,0,12,0"/>
           <TextBlock x:Name="StatusText" Text="..." FontFamily="Arial Black" FontSize="14" Foreground="#F5F3EE" VerticalAlignment="Center"/>
         </StackPanel>
       </DockPanel>
@@ -965,7 +970,7 @@ $xaml = @'
         <Polygon Points="0.03,0 1,0.06 0.97,1 0,0.92" Stretch="Fill" Fill="#F5F3EE" Margin="12,12,-12,-12"/>
         <Polygon Points="0.03,0 1,0.06 0.97,1 0,0.92" Stretch="Fill" Fill="#E1121A"/>
         <StackPanel Margin="48,30,48,20">
-          <TextBlock Text="ВНИМАНИЕ!" FontFamily="Impact, Arial Black" FontSize="40" Foreground="#0B0B0B"/>
+          <TextBlock Text="ВНИМАНИЕ!" FontFamily="Arial Black" FontSize="32" Foreground="#0B0B0B"/>
           <TextBlock x:Name="ConfirmText" Text="?" Foreground="#F5F3EE" FontSize="16" FontWeight="Bold" TextWrapping="Wrap" Margin="0,4,0,14"/>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
             <Button x:Name="BtnNo" Style="{StaticResource P5Btn}" Content="НЕТ" Width="140" BorderBrush="#F5F3EE"/>
@@ -990,10 +995,10 @@ $xaml = @'
                Points="230,37 255,77 316,34 312,83 369,78 351,112 411,123 357,150 401,175 351,187 379,226 314,217 315,263 256,223 230,265 204,221 154,250 160,205 90,221 116,184 64,174 102,150 54,124 123,117 77,72 153,88 152,46 202,73"/>
       <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
         <Grid HorizontalAlignment="Center">
-          <TextBlock x:Name="ToastTitleShadow" Text="ГОТОВО!" FontFamily="Impact, Arial Black" FontSize="52" Foreground="#0B0B0B">
+          <TextBlock x:Name="ToastTitleShadow" Text="ГОТОВО!" FontFamily="Arial Black" FontSize="40" Foreground="#0B0B0B">
             <TextBlock.RenderTransform><TranslateTransform X="4" Y="4"/></TextBlock.RenderTransform>
           </TextBlock>
-          <TextBlock x:Name="ToastTitle" Text="ГОТОВО!" FontFamily="Impact, Arial Black" FontSize="52" Foreground="#F5F3EE"/>
+          <TextBlock x:Name="ToastTitle" Text="ГОТОВО!" FontFamily="Arial Black" FontSize="40" Foreground="#F5F3EE"/>
         </Grid>
         <TextBlock x:Name="ToastSub" Text="" FontFamily="Arial Black" FontSize="13" Foreground="#F5F3EE" HorizontalAlignment="Center"
                    TextAlignment="Center" TextWrapping="Wrap" MaxWidth="250"/>
@@ -1006,6 +1011,12 @@ $xaml = @'
 # ---------------------------------------------------------------- build window
 try {
     $window = [Windows.Markup.XamlReader]::Parse($xaml)
+    try {
+        $icoPath = Join-Path $Utils 'zarpet.ico'
+        if (Test-Path -LiteralPath $icoPath) {
+            $window.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([Uri]$icoPath)
+        }
+    } catch { }
 } catch {
     Show-FatalError ("Не удалось построить интерфейс:`n" + $_.Exception.Message)
     exit 1
@@ -2100,7 +2111,7 @@ function New-TuneRow($r, [int]$rank, [bool]$best) {
     $fg = $BrushInk; if ($best) { $fg = $BrushPaper }
 
     $t0 = New-Object System.Windows.Controls.TextBlock
-    $t0.Text = $(if ($rank -gt 0) { "$rank" } else { '·' }); $t0.FontFamily = 'Impact, Arial Black'; $t0.FontSize = 18
+    $t0.Text = $(if ($rank -gt 0) { "$rank" } else { '·' }); $t0.FontFamily = 'Arial Black'; $t0.FontSize = 18
     $t0.Foreground = $BrushRed; $t0.HorizontalAlignment = 'Center'; $t0.VerticalAlignment = 'Center'
     $t1 = New-Object System.Windows.Controls.TextBlock
     $t1.Text = $r.Label; $t1.FontWeight = [System.Windows.FontWeights]::Bold; $t1.FontSize = 13.5; $t1.Foreground = $fg
@@ -2637,7 +2648,7 @@ $ui.VerLocal.Text = $LocalVersion
 try { Remove-StrategyRunCopies } catch { }
 try { $u = Read-UserList; $null = Write-UserList $u.Custom $u.Enabled } catch { Write-Log ('Списки: ' + $_.Exception.Message) }
 $ui.BldBlob.ItemsSource = @(Get-BlobNames)
-$strategies = @(Refresh-StrategyLists)
+$strategies = Refresh-StrategyLists
 $preselect = Get-InstalledStrategy
 if (-not $preselect) { $preselect = Get-ManualStrategy }
 if ($preselect -and ($strategies -contains $preselect)) { $ui.StrategyList.SelectedItem = $preselect }
