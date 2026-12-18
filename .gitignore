@@ -1,0 +1,6 @@
+# runtime state created by the GUI / service.bat
+utils/gui_last_strategy.txt
+utils/game_filter.enabled
+utils/youtube_ws.enabled
+lists/*-user.txt
+/dist/

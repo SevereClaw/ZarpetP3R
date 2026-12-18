@@ -37,6 +37,12 @@ if "%~1"=="load_user_lists" (
     exit /b
 )
 
+:: Non-interactive install, used by service-gui.bat
+if "%~1"=="gui_install" (
+    call :gui_install "%~2"
+    exit /b
+)
+
 if "%1"=="admin" (
     call :check_command chcp
     call :check_command find
@@ -279,7 +285,34 @@ if not defined selectedFile (
     goto menu
 )
 
+call :install_strategy_file
+pause
+goto menu
+
+
+:: GUI INSTALL =========================
+:gui_install
+setlocal EnableDelayedExpansion
+cd /d "%~dp0"
+set "selectedFile=%~nx1"
+if not exist "%~dp0!selectedFile!" (
+    echo Strategy file not found: "!selectedFile!"
+    exit /b 1
+)
+call :load_user_lists
+call :install_strategy_file
+exit /b !errorlevel!
+
+
+:: INSTALL STRATEGY FILE ===============
+:: Expects selectedFile (name of a strategy .bat in this folder) and delayed expansion
+:install_strategy_file
+cd /d "%~dp0"
+set "BIN_PATH=%~dp0bin\"
+set "LISTS_PATH=%~dp0lists\"
+
 :: Parsing args
+call :game_switch_status
 call :youtube_ws_status
 set "args=--chdir"
 set "capture=0"
@@ -318,8 +351,7 @@ for /f "usebackq tokens=*" %%a in ("!selectedFile!") do (
 
 if not !capture!==2 (
     echo Could not read the winws2 command from "!selectedFile!".
-    pause
-    goto menu
+    exit /b 1
 )
 set "ARGS=!args:%QUOTE%=\%QUOTE%!"
 
@@ -334,13 +366,11 @@ sc delete %SRVCNAME% >nul 2>&1
 sc create %SRVCNAME% binPath= "\"!BIN_PATH!winws2.exe\" !ARGS!" DisplayName= "zapret" start= auto
 sc description %SRVCNAME% "Zapret DPI bypass software"
 sc start %SRVCNAME%
-for %%F in ("!file%choice%!") do (
+for %%F in ("!selectedFile!") do (
     set "filename=%%~nF"
 )
 reg add "HKLM\System\CurrentControlSet\Services\zapret" /v zapret-discord-youtube /t REG_SZ /d "!filename!" /f
-
-pause
-goto menu
+exit /b 0
 
 
 :: CHECK UPDATES =======================
