@@ -164,8 +164,10 @@ $xaml = @'
             <Grid x:Name="Root" Background="Transparent">
               <Polygon x:Name="Shadow" Points="0.03,0 1,0.1 0.97,1 0,0.88" Stretch="Fill" Fill="{TemplateBinding BorderBrush}" Margin="5,5,-5,-5"/>
               <Polygon x:Name="Face" Points="0.03,0 1,0.1 0.97,1 0,0.88" Stretch="Fill" Fill="{TemplateBinding Background}"/>
-              <ContentPresenter x:Name="Cp" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="18,0"
-                                TextElement.Foreground="{TemplateBinding Foreground}"/>
+              <Viewbox Stretch="Uniform" StretchDirection="DownOnly" Margin="14,0" VerticalAlignment="Center">
+                <ContentPresenter x:Name="Cp" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  TextElement.Foreground="{TemplateBinding Foreground}"/>
+              </Viewbox>
             </Grid>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
@@ -868,11 +870,11 @@ $xaml = @'
                 <StackPanel Orientation="Horizontal">
                   <StackPanel Margin="0,0,40,0">
                     <TextBlock Text="УСТАНОВЛЕНА" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A"/>
-                    <TextBlock x:Name="VerLocal" Text="?" FontFamily="Arial Black" FontSize="34" Foreground="#0B0B0B"/>
+                    <Viewbox MaxWidth="200" HorizontalAlignment="Left" Stretch="Uniform" StretchDirection="DownOnly"><TextBlock x:Name="VerLocal" Text="?" FontFamily="Arial Black" FontSize="32" Foreground="#0B0B0B"/></Viewbox>
                   </StackPanel>
                   <StackPanel>
                     <TextBlock Text="ПОСЛЕДНИЙ РЕЛИЗ" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A"/>
-                    <TextBlock x:Name="VerRemote" Text="—" FontFamily="Arial Black" FontSize="34" Foreground="#0B0B0B"/>
+                    <Viewbox MaxWidth="200" HorizontalAlignment="Left" Stretch="Uniform" StretchDirection="DownOnly"><TextBlock x:Name="VerRemote" Text="—" FontFamily="Arial Black" FontSize="32" Foreground="#0B0B0B"/></Viewbox>
                   </StackPanel>
                 </StackPanel>
                 <TextBlock x:Name="UpdInfo" Style="{StaticResource Hint}" Text="Нажмите «ПРОВЕРИТЬ ВЕРСИЮ»."/>
@@ -1029,7 +1031,9 @@ try {
     try {
         $icoPath = Join-Path $Utils 'zarpet.ico'
         if (Test-Path -LiteralPath $icoPath) {
-            $window.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([Uri]$icoPath)
+            # load from memory: a file handle on the icon would block updates
+            $icoStream = New-Object System.IO.MemoryStream(,[IO.File]::ReadAllBytes($icoPath))
+            $window.Icon = [Windows.Media.Imaging.BitmapFrame]::Create($icoStream, 'None', 'OnLoad')
         }
     } catch { }
 } catch {
@@ -2665,7 +2669,7 @@ function Update-TrayMenu {
 try {
     $ni = New-Object System.Windows.Forms.NotifyIcon
     $icoFile = Join-Path $Utils 'zarpet.ico'
-    if (Test-Path -LiteralPath $icoFile) { $ni.Icon = New-Object System.Drawing.Icon($icoFile) }
+    if (Test-Path -LiteralPath $icoFile) { $ni.Icon = New-Object System.Drawing.Icon((New-Object System.IO.MemoryStream(,[IO.File]::ReadAllBytes($icoFile)))) }
     else { $ni.Icon = [System.Drawing.SystemIcons]::Application }
     $ni.Text = 'ZarpetP3R'
     $menu = New-Object System.Windows.Forms.ContextMenuStrip

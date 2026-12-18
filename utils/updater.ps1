@@ -176,6 +176,10 @@ function Invoke-ZarpetUpdateFiles([string]$Root, [string]$ZipUrl, [string]$Diges
             $dst = Join-Path $Root $rel
             if (($preserve -contains $rel) -and (Test-Path -LiteralPath $dst)) { continue }
             if ($rel -eq 'utils\check_updates.enabled') { continue }  # the user's update mode
+            if ((Test-Path -LiteralPath $dst) -and (Get-Item -LiteralPath $dst).Length -eq $f.Length -and
+                (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash) {
+                continue  # unchanged: no need to touch it (it may be open by a running program)
+            }
             $dir = Split-Path -Parent $dst
             if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
             $ok = $false
