@@ -1,0 +1,38 @@
+name: Release
+
+# Run manually: Actions -> Release -> Run workflow.
+# Version is taken from LOCAL_VERSION in service.bat, notes from .github/release-notes.md.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build ZarpetP3R.exe and zip
+        id: build
+        shell: pwsh
+        run: ./launcher/build.ps1
+
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = '${{ steps.build.outputs.version }}'
+          $zip = '${{ steps.build.outputs.zip }}'
+          $tag = "v$ver"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag exists, replacing the asset"
+            gh release upload $tag $zip --clobber
+          } else {
+            gh release create $tag $zip --target $env:GITHUB_SHA --title "ZarpetP3R $ver" --notes-file .github/release-notes.md
+          }

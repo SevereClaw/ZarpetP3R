@@ -1,5 +1,5 @@
 @echo off
-set "LOCAL_VERSION=2.0.0"
+set "LOCAL_VERSION=2.0.0-p5r.2"
 
 :: External commands
 if "%~1"=="status_zapret" (
@@ -379,12 +379,12 @@ chcp 437 > nul
 cls
 
 :: Set current version and URLs
-set "GITHUB_VERSION_URL=https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/.service/version.txt"
-set "GITHUB_RELEASE_URL=https://github.com/Flowseal/zapret-discord-youtube/releases/tag/"
-set "GITHUB_DOWNLOAD_URL=https://github.com/Flowseal/zapret-discord-youtube/releases/latest"
+set "GITHUB_API_URL=https://api.github.com/repos/SevereClaw/ZarpetP3R/releases/latest"
+set "GITHUB_RELEASE_URL=https://github.com/SevereClaw/ZarpetP3R/releases/tag/v"
+set "GITHUB_DOWNLOAD_URL=https://github.com/SevereClaw/ZarpetP3R/releases/latest"
 
-:: Get the latest version from GitHub
-for /f "delims=" %%A in ('powershell -NoProfile -Command "(Invoke-WebRequest -Uri \"%GITHUB_VERSION_URL%\" -Headers @{\"Cache-Control\"=\"no-cache\"} -UseBasicParsing -TimeoutSec 5).Content.Trim()" 2^>nul') do set "GITHUB_VERSION=%%A"
+:: Get the latest ZarpetP3R release from GitHub (tag vX.Y.Z-p5r.N)
+for /f "delims=" %%A in ('powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; (Invoke-RestMethod -Uri \"%GITHUB_API_URL%\" -UseBasicParsing -TimeoutSec 5).tag_name.TrimStart([char]118)" 2^>nul') do set "GITHUB_VERSION=%%A"
 
 :: Error handling
 if not defined GITHUB_VERSION (
@@ -406,6 +406,7 @@ if "%LOCAL_VERSION%"=="%GITHUB_VERSION%" (
 echo New version available: %GITHUB_VERSION%
 echo Release page: %GITHUB_RELEASE_URL%%GITHUB_VERSION%
 
+echo Update in one click: open ZarpetP3R.exe, section UPDATES
 echo Opening the download page...
 start "" "%GITHUB_DOWNLOAD_URL%"
 

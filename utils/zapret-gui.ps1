@@ -2,6 +2,12 @@
 # Launch via service-gui.bat (requests admin rights).
 # Original visual design inspired by stylish red/black/white JRPG menus.
 
+param(
+    [switch]$Updated,
+    [string]$ResumeService = '',
+    [string]$ResumeManual = ''
+)
+
 $ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------- bootstrap
@@ -14,7 +20,10 @@ $GuiLastFile = Join-Path $Utils 'gui_last_strategy.txt'
 
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    $argLine = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $PSCommandPath + '"'
+    $argLine = '-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "' + $PSCommandPath + '"'
+    if ($Updated) { $argLine += ' -Updated' }
+    if ($ResumeService) { $argLine += ' -ResumeService "' + $ResumeService + '"' }
+    if ($ResumeManual) { $argLine += ' -ResumeManual "' + $ResumeManual + '"' }
     try { Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -Verb RunAs | Out-Null } catch { }
     exit
 }
@@ -631,13 +640,16 @@ $xaml = @'
                     <TextBlock x:Name="VerLocal" Text="?" FontFamily="Impact, Arial Black" FontSize="44" Foreground="#0B0B0B"/>
                   </StackPanel>
                   <StackPanel>
-                    <TextBlock Text="НА GITHUB" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A"/>
+                    <TextBlock Text="ПОСЛЕДНИЙ РЕЛИЗ" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A"/>
                     <TextBlock x:Name="VerRemote" Text="—" FontFamily="Impact, Arial Black" FontSize="44" Foreground="#0B0B0B"/>
                   </StackPanel>
                 </StackPanel>
+                <TextBlock x:Name="UpdInfo" Style="{StaticResource Hint}" Text="Нажмите «ПРОВЕРИТЬ ВЕРСИЮ»."/>
+                <TextBlock x:Name="VerUpstream" Style="{StaticResource Hint}" Text=""/>
                 <Border Style="{StaticResource P5Label}">
-                  <TextBlock Style="{StaticResource P5LabelText}" Text="АВТОПРОВЕРКА ПРИ ЗАПУСКЕ"/>
+                  <TextBlock Style="{StaticResource P5LabelText}" Text="АВТООБНОВЛЕНИЕ"/>
                 </Border>
+                <TextBlock Style="{StaticResource Hint}" Text="При запуске проверяет релизы ZarpetP3R на GitHub и предлагает обновиться в один клик. Ваши списки, настройки и выбранные фейки сохраняются, служба переустанавливается с той же стратегией."/>
                 <WrapPanel>
                   <RadioButton x:Name="UpdOn" GroupName="Upd" Style="{StaticResource P5Chip}" Content="ВКЛ"/>
                   <RadioButton x:Name="UpdOff" GroupName="Upd" Style="{StaticResource P5Chip}" Content="ВЫКЛ"/>
@@ -646,10 +658,11 @@ $xaml = @'
                   <TextBlock Style="{StaticResource P5LabelText}" Text="СПИСКИ"/>
                 </Border>
                 <TextBlock x:Name="IpsetInfo" Style="{StaticResource Hint}" Text=""/>
-                <TextBlock Style="{StaticResource Hint}" Text="Обновление hosts только проверяет файл: если нужно, откроется Блокнот с новыми строками и папка с hosts — скопируйте вручную."/>
+                <TextBlock Style="{StaticResource Hint}" Text="Проверка hosts: если файл устарел, откроется Блокнот с новыми строками и папка с hosts — скопируйте вручную."/>
               </StackPanel>
               <StackPanel Grid.Column="1" Margin="18,0,0,0">
-                <Button x:Name="BtnCheckVer" Style="{StaticResource P5BtnRed}" Content="ПРОВЕРИТЬ ВЕРСИЮ"/>
+                <Button x:Name="BtnCheckVer" Style="{StaticResource P5Btn}" Content="ПРОВЕРИТЬ ВЕРСИЮ"/>
+                <Button x:Name="BtnDoUpdate" Style="{StaticResource P5BtnRed}" Content="★ ОБНОВИТЬ" IsEnabled="False"/>
                 <Button x:Name="BtnOpenRelease" Style="{StaticResource P5Btn}" Content="СТРАНИЦА РЕЛИЗОВ"/>
                 <Button x:Name="BtnIpsetUpd" Style="{StaticResource P5Btn}" Content="ОБНОВИТЬ IPSET"/>
                 <Button x:Name="BtnHostsUpd" Style="{StaticResource P5Btn}" Content="ПРОВЕРИТЬ HOSTS"/>
@@ -706,6 +719,8 @@ $xaml = @'
       <Polygon Points="0,0.25 1,0 1,1 0,1" Stretch="Fill" Fill="#0B0B0B"/>
       <Polygon Points="0,0.25 1,0 1,0.08 0,0.33" Stretch="Fill" Fill="#E1121A"/>
       <DockPanel Margin="26,12,30,0">
+        <Button DockPanel.Dock="Right" x:Name="UpdateBadge" Style="{StaticResource P5BtnRed}" Content="★ ОБНОВЛЕНИЕ" FontSize="14"
+                Height="28" Margin="0,-2,22,0" Visibility="Collapsed"/>
         <TextBlock DockPanel.Dock="Right" x:Name="VersionText" Text="v?" FontFamily="Arial Black" FontSize="12" Foreground="#77736C" VerticalAlignment="Center"/>
         <StackPanel x:Name="BusyPanel" DockPanel.Dock="Right" Orientation="Horizontal" Margin="0,0,24,0" Visibility="Collapsed" VerticalAlignment="Center">
           <TextBlock Text="✸" FontSize="20" Foreground="#E1121A" RenderTransformOrigin="0.5,0.55" Margin="0,-4,8,0">
@@ -862,7 +877,7 @@ function Invoke-Cmd([string]$CmdLine) {
 
 $script:Jobs = New-Object System.Collections.ArrayList
 $script:BusyButtons = @('BtnRun','BtnStop','BtnInstall','BtnRemove','BtnRestart','BtnRestart2','BtnCheckVer','BtnIpsetUpd',
-                        'BtnHostsUpd','BtnDiag','BtnFixConflicts','BtnDiscordCache')
+                        'BtnHostsUpd','BtnDiag','BtnFixConflicts','BtnDiscordCache','BtnDoUpdate','UpdateBadge')
 
 function Update-Busy {
     $busy = $script:Jobs.Count -gt 0
@@ -871,6 +886,7 @@ function Update-Busy {
         if (-not $ui.ContainsKey($b)) { continue }
         if ($busy) { $ui[$b].IsEnabled = $false }
         elseif ($b -eq 'BtnFixConflicts') { $ui[$b].IsEnabled = $script:HasConflicts }
+        elseif ($b -eq 'BtnDoUpdate') { $ui[$b].IsEnabled = [bool]$script:Release }
         else { $ui[$b].IsEnabled = $true }
     }
 }
@@ -1426,28 +1442,193 @@ function Clear-DiscordCache {
 }
 
 # ---------------------------------------------------------------- updates
-$VersionUrl = 'https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/.service/version.txt'
-$ReleaseUrl = 'https://github.com/Flowseal/zapret-discord-youtube/releases/latest'
-$IpsetUrl   = 'https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/ipset-service.txt'
-$HostsUrl   = 'https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/hosts'
+$AppRepo     = 'SevereClaw/ZarpetP3R'
+$ReleaseApi  = "https://api.github.com/repos/$AppRepo/releases/latest"
+$ReleaseUrl  = "https://github.com/$AppRepo/releases/latest"
+$UpstreamUrl = 'https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/.service/version.txt'
+$IpsetUrl    = 'https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/ipset-service.txt'
+$HostsUrl    = 'https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/hosts'
+$script:Release = $null
 
-function Check-Version {
-    $work = {
-        (Invoke-WebRequest -Uri $Url -Headers @{ 'Cache-Control' = 'no-cache' } -UseBasicParsing -TimeoutSec 8).Content.Trim()
+# 1 if $a is newer than $b, -1 if older, 0 if equal ("2.0.0-p5r.2" -> 2,0,0,2)
+function Compare-AppVersion([string]$a, [string]$b) {
+    $pa = @([regex]::Matches(($a -replace '(?i)p5r', ''), '\d+') | ForEach-Object { [int64]$_.Value })
+    $pb = @([regex]::Matches(($b -replace '(?i)p5r', ''), '\d+') | ForEach-Object { [int64]$_.Value })
+    $n = [Math]::Max($pa.Count, $pb.Count)
+    for ($i = 0; $i -lt $n; $i++) {
+        $x = 0; $y = 0
+        if ($i -lt $pa.Count) { $x = $pa[$i] }
+        if ($i -lt $pb.Count) { $y = $pb[$i] }
+        if ($x -gt $y) { return 1 }
+        if ($x -lt $y) { return -1 }
     }
-    Start-Async 'Проверка версии на GitHub' $work @{ Url = $VersionUrl } {
-        param($res, $errs, $ctx)
-        if (-not $res) {
+    return 0
+}
+
+function Check-Version([bool]$Silent = $false) {
+    $work = {
+        $res = [ordered]@{ Tag = $null; Version = $null; ZipUrl = $null; ZipName = $null; Digest = $null; Notes = ''; Upstream = $null; Error = $null }
+        try {
+            $r = Invoke-RestMethod -Uri $Api -UseBasicParsing -TimeoutSec 10 -Headers @{ Accept = 'application/vnd.github+json' }
+            $res.Tag = [string]$r.tag_name
+            $res.Version = $res.Tag.TrimStart('v', 'V')
+            $res.Notes = [string]$r.body
+            $asset = @($r.assets | Where-Object { $_.name -like '*.zip' }) | Select-Object -First 1
+            if ($asset) {
+                $res.ZipUrl = [string]$asset.browser_download_url
+                $res.ZipName = [string]$asset.name
+                if ($asset.PSObject.Properties['digest'] -and $asset.digest) { $res.Digest = [string]$asset.digest }
+            }
+        } catch {
+            $code = $null
+            try { $code = [int]$_.Exception.Response.StatusCode } catch { }
+            if ($code -eq 404) { $res.Error = 'В репозитории ещё нет релизов' } else { $res.Error = $_.Exception.Message }
+        }
+        try { $res.Upstream = (Invoke-WebRequest -Uri $Upstream -UseBasicParsing -TimeoutSec 8).Content.Trim() } catch { }
+        [pscustomobject]$res
+    }
+    Start-Async 'Проверка обновлений ZarpetP3R' $work @{ Api = $ReleaseApi; Upstream = $UpstreamUrl } {
+        param($res, $errs, $silent)
+        foreach ($e in $errs) { Write-Log $e }
+        if (-not $res) { return }
+        $base = ($LocalVersion -split '-')[0]
+        if ($res.Upstream) {
+            $ui.VerUpstream.Text = "Оригинал Flowseal: $($res.Upstream) (сборка основана на $base)."
+        }
+        if ($res.Error) {
             $ui.VerRemote.Text = '???'
-            Write-Log 'Не удалось получить версию с GitHub (на работу zapret это не влияет).'
-            foreach ($e in $errs) { Write-Log $e }
-            Show-Toast 'ОШИБКА!' 'GitHub не ответил' $true
+            $ui.UpdInfo.Text = 'Не удалось проверить: ' + $res.Error
+            Write-Log ('Проверка обновлений: ' + $res.Error)
+            if (-not $silent) { Show-Toast 'ОШИБКА!' 'GitHub не ответил' $true }
             return
         }
-        $ui.VerRemote.Text = [string]$res
-        if ([string]$res -eq $LocalVersion) { Show-Toast 'АКТУАЛЬНО!' "версия $LocalVersion"; Write-Log "Установлена последняя версия: $LocalVersion" }
-        else { Show-Toast 'НОВАЯ ВЕРСИЯ!' "$res — откройте страницу релизов"; Write-Log "Доступна новая версия: $res" }
+        $ui.VerRemote.Text = $res.Version
+        $cmp = Compare-AppVersion $res.Version $LocalVersion
+        if ($cmp -gt 0 -and $res.ZipUrl) {
+            $script:Release = $res
+            $ui.UpdInfo.Text = "Доступна версия $($res.Version). Нажмите «ОБНОВИТЬ»."
+            $ui.UpdateBadge.Content = "★ ОБНОВИТЬ ДО $($res.Version)"
+            $ui.UpdateBadge.Visibility = 'Visible'
+            Update-Busy
+            Write-Log "Доступна новая версия ZarpetP3R: $($res.Version)"
+            if ($silent) {
+                Ask-Confirm "Вышла ZarpetP3R $($res.Version) (у вас $LocalVersion). Обновить сейчас? Настройки и списки сохранятся, служба перезапустится." { Start-AppUpdate }
+            } else {
+                Show-Toast 'НОВАЯ ВЕРСИЯ!' $res.Version
+            }
+        } elseif ($cmp -gt 0) {
+            $ui.UpdInfo.Text = "Есть версия $($res.Version), но к релизу не приложен .zip — скачайте со страницы релизов."
+        } else {
+            $script:Release = $null
+            $ui.UpdateBadge.Visibility = 'Collapsed'
+            Update-Busy
+            $ui.UpdInfo.Text = "У вас последняя версия ($LocalVersion)."
+            if (-not $silent) { Show-Toast 'АКТУАЛЬНО!' "версия $LocalVersion" }
+            Write-Log "Установлена последняя версия: $LocalVersion"
+        }
+    } $Silent
+}
+
+$UpdateWork = {
+    $log = New-Object System.Text.StringBuilder
+    $tmp = Join-Path $env:TEMP ('zarpet-update-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+    try {
+        $zip = Join-Path $tmp 'update.zip'
+        Invoke-WebRequest -Uri $ZipUrl -OutFile $zip -UseBasicParsing -TimeoutSec 180
+        if (-not (Test-Path -LiteralPath $zip) -or (Get-Item -LiteralPath $zip).Length -lt 100000) { throw 'Архив обновления не скачался' }
+        if ($Digest -and $Digest -match '^sha256:([0-9a-fA-F]{64})$') {
+            $want = $Matches[1].ToUpper()
+            $got = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+            if ($got -ne $want) { throw "Контрольная сумма архива не совпала ($got)" }
+            [void]$log.AppendLine('SHA-256 архива совпадает с GitHub')
+        }
+
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $ex = Join-Path $tmp 'x'
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip, $ex)
+        $svcBat = Get-ChildItem -LiteralPath $ex -Recurse -Filter 'service.bat' -File | Select-Object -First 1
+        if (-not $svcBat) { throw 'В архиве нет service.bat' }
+        $src = $svcBat.DirectoryName
+        foreach ($must in @('bin\winws2.exe', 'utils\zapret-gui.ps1')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $src $must))) { throw "В архиве нет $must" }
+        }
+
+        # stop the bypass: files in bin are locked while winws2/WinDivert run
+        foreach ($c in @('net stop zapret', 'sc delete zapret', 'taskkill /IM winws.exe /IM winws2.exe /F',
+                         'net stop WinDivert', 'sc delete WinDivert', 'net stop WinDivert14', 'sc delete WinDivert14')) {
+            $null = Invoke-Cmd $c
+        }
+        [void]$log.AppendLine('Обход остановлен, службы удалены на время обновления')
+        Start-Sleep -Milliseconds 1200
+
+        # user state that must survive an update
+        $preserve = @('lists\ipset-all.txt', 'lists\ipset-all.txt.backup', 'bin\ACTIVE_DISCORD_UDP.bin', 'bin\ACTIVE_GAME_UDP.bin')
+        $copied = 0; $failed = @()
+        foreach ($f in @(Get-ChildItem -LiteralPath $src -Recurse -File)) {
+            $rel = $f.FullName.Substring($src.Length).TrimStart('\')
+            $dst = Join-Path $Root $rel
+            if (($preserve -contains $rel) -and (Test-Path -LiteralPath $dst)) { continue }
+            if ($rel -eq 'utils\check_updates.enabled' -and -not (Test-Path -LiteralPath $dst)) { continue }  # user turned it off
+            $dir = Split-Path -Parent $dst
+            if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+            $ok = $false
+            for ($i = 0; $i -lt 6 -and -not $ok; $i++) {
+                try { Copy-Item -LiteralPath $f.FullName -Destination $dst -Force -ErrorAction Stop; $ok = $true }
+                catch { Start-Sleep -Milliseconds 700 }
+            }
+            if ($ok) { $copied++ } else { $failed += $rel }
+        }
+        [void]$log.AppendLine("Обновлено файлов: $copied")
+
+        # strategies removed upstream
+        $newBats = @(Get-ChildItem -LiteralPath $src -Filter '*.bat' -File | ForEach-Object { $_.Name })
+        foreach ($b in @(Get-ChildItem -LiteralPath $Root -Filter '*.bat' -File)) {
+            if ($b.Name -notlike 'service*' -and $newBats -notcontains $b.Name) {
+                Remove-Item -LiteralPath $b.FullName -Force -ErrorAction SilentlyContinue
+                [void]$log.AppendLine("Удалена устаревшая стратегия: $($b.Name)")
+            }
+        }
+        [pscustomobject]@{ Ok = ($failed.Count -eq 0); Failed = $failed; Log = $log.ToString() }
+    } finally {
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
+}
+
+function Resume-AfterFailedUpdate($ctx) {
+    if ($ctx.Service -and -not (Get-SvcState 'zapret')) { Install-Strategy $ctx.Service }
+    elseif ($ctx.Manual -and @(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -eq 0) { Start-Strategy $ctx.Manual }
+}
+
+function Start-AppUpdate {
+    $rel = $script:Release
+    if (-not $rel -or -not $rel.ZipUrl) { Show-Toast 'СТОП!' 'сначала проверьте версию' $true; return }
+    $ctx = @{ Service = ''; Manual = ''; Version = $rel.Version }
+    if ((Get-SvcState 'zapret') -and (Get-InstalledStrategy)) { $ctx.Service = Get-InstalledStrategy }
+    elseif (@(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -gt 0) { $m = Get-ManualStrategy; if ($m) { $ctx.Manual = $m } }
+    Start-Async "Обновление до $($rel.Version)" $UpdateWork @{ ZipUrl = $rel.ZipUrl; Digest = $rel.Digest } {
+        param($res, $errs, $ctx)
+        foreach ($e in $errs) { Write-Log $e }
+        if (-not $res) {
+            Show-Toast 'ПРОВАЛ!' 'обновление не удалось — см. лог' $true
+            Write-Log 'Файлы не тронуты или обновлены частично. Попробуйте ещё раз или скачайте архив со страницы релизов.'
+            Resume-AfterFailedUpdate $ctx
+            return
+        }
+        Write-Log $res.Log
+        if (-not $res.Ok) {
+            Write-Log ('Не удалось заменить: ' + ($res.Failed -join ', '))
+            Show-Toast 'ЧАСТИЧНО' 'часть файлов занята — см. лог' $true
+            Resume-AfterFailedUpdate $ctx
+            return
+        }
+        $argLine = '-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "' + (Join-Path $Utils 'zapret-gui.ps1') + '" -Updated'
+        if ($ctx.Service) { $argLine += ' -ResumeService "' + $ctx.Service + '"' }
+        elseif ($ctx.Manual) { $argLine += ' -ResumeManual "' + $ctx.Manual + '"' }
+        Write-Log 'Перезапуск интерфейса...'
+        Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -WorkingDirectory $Root -WindowStyle Hidden | Out-Null
+        $window.Close()
+    } $ctx
 }
 
 function Update-Ipset {
@@ -1652,7 +1833,11 @@ $ui.BtnFakeSave.Add_Click({
     if ($changed) { Show-Toast 'ЗАМЕНЕНО!' "фейков: $changed"; Show-RestartNotice } else { Show-Toast 'БЕЗ ИЗМЕНЕНИЙ' 'уже стоят эти фейки' }
 })
 
-$ui.BtnCheckVer.Add_Click({ Check-Version })
+$ui.BtnCheckVer.Add_Click({ Check-Version $false })
+$ui.BtnDoUpdate.Add_Click({
+    if ($script:Release) { Ask-Confirm "Обновить ZarpetP3R до $($script:Release.Version)? Обход ненадолго остановится, настройки сохранятся." { Start-AppUpdate } }
+})
+$ui.UpdateBadge.Add_Click({ $ui.NavUpdates.IsChecked = $true })
 $ui.BtnOpenRelease.Add_Click({ Start-Process $ReleaseUrl | Out-Null })
 $ui.BtnIpsetUpd.Add_Click({ Update-Ipset })
 $ui.BtnHostsUpd.Add_Click({ Check-Hosts })
@@ -1722,7 +1907,22 @@ Refresh-Status -Full
 Write-Log "Готов. Стратегий найдено: $($strategies.Count). Папка: $Root"
 if ($Root -match '[а-яА-ЯёЁ]') { Write-Log 'Внимание: в пути есть кириллица — если обход не работает, перенесите папку в C:\zapret' }
 
-$window.Add_ContentRendered({ Show-Section 'NavLaunch' })
+$window.Add_ContentRendered({
+    Show-Section 'NavLaunch'
+    if ($Updated) {
+        Show-Toast 'ОБНОВЛЕНО!' "версия $LocalVersion"
+        Write-Log "ZarpetP3R обновлён до $LocalVersion."
+    }
+    if ($ResumeService) {
+        if (Test-Path -LiteralPath (Join-Path $Root ($ResumeService + '.bat'))) { Install-Strategy $ResumeService }
+        else { Write-Log "Стратегии «$ResumeService» больше нет — выберите другую и нажмите «В СЛУЖБУ»." }
+    } elseif ($ResumeManual) {
+        if (Test-Path -LiteralPath (Join-Path $Root ($ResumeManual + '.bat'))) { Start-Strategy $ResumeManual }
+        else { Write-Log "Стратегии «$ResumeManual» больше нет — выберите другую." }
+    } elseif (Test-Path -LiteralPath $UpdFile) {
+        Check-Version $true
+    }
+})
 $null = $window.ShowDialog()
 
 foreach ($job in @($script:Jobs)) { try { $job.PS.Stop(); $job.PS.Dispose(); $job.RS.Dispose() } catch { } }
