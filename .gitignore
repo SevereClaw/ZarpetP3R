@@ -9,3 +9,4 @@ general (CUSTOM*).bat
 service-tmp-*.bat
 utils/test results/
 utils/watchdog.txt
+utils/sound.txt

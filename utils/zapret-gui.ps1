@@ -880,6 +880,18 @@ $xaml = @'
                 </Grid>
 
                 <Border Style="{StaticResource P5Label}">
+                  <TextBlock Style="{StaticResource P5LabelText}" Text="ЗВУК"/>
+                </Border>
+                <TextBlock Style="{StaticResource Hint}" Text="Звуки нажатий, меню, «ГОТОВО!» и экрана результатов. Пока окно свёрнуто в трей, программа молчит."/>
+                <WrapPanel>
+                  <RadioButton x:Name="SndOn" GroupName="Snd" Style="{StaticResource P5Chip}" Content="ВКЛ"/>
+                  <RadioButton x:Name="SndOff" GroupName="Snd" Style="{StaticResource P5Chip}" Content="ВЫКЛ"/>
+                  <RadioButton x:Name="Vol30" GroupName="Vol" Style="{StaticResource P5Chip}" Content="ТИХО" Tag="30"/>
+                  <RadioButton x:Name="Vol60" GroupName="Vol" Style="{StaticResource P5Chip}" Content="НОРМ" Tag="60"/>
+                  <RadioButton x:Name="Vol100" GroupName="Vol" Style="{StaticResource P5Chip}" Content="ГРОМКО" Tag="100"/>
+                </WrapPanel>
+
+                <Border Style="{StaticResource P5Label}">
                   <TextBlock Style="{StaticResource P5LabelText}" Text="АВТОЗАПУСК"/>
                 </Border>
                 <TextBlock Style="{StaticResource Hint}" Text="Запускать ZarpetP3R вместе с Windows сразу в трей — без окна и без запроса прав (через Планировщик задач). Звезда в трее цветная, когда обход работает, и серая, когда выключен. Сторож и автообновление работают из трея."/>
@@ -1045,6 +1057,69 @@ $xaml = @'
     </StackPanel>
 
     <!-- ============ CONFIRM ============ -->
+    <!-- ============ RESULTS (after auto-tune) ============ -->
+    <Grid x:Name="Results" Background="#E6000000" Visibility="Collapsed">
+      <Grid x:Name="ResCard" Width="920" Height="560" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+        <Grid.RenderTransform>
+          <TransformGroup>
+            <TranslateTransform x:Name="ResCardMove" X="0"/>
+            <RotateTransform Angle="-2"/>
+          </TransformGroup>
+        </Grid.RenderTransform>
+        <Polygon Points="0.02,0 1,0.04 0.98,1 0,0.95" Stretch="Fill" Fill="#E1121A" Margin="16,16,-16,-16"/>
+        <Polygon Points="0.02,0 1,0.04 0.98,1 0,0.95" Stretch="Fill" Fill="#F5F3EE"/>
+        <Grid Margin="44,30,44,30">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <StackPanel Orientation="Horizontal">
+            <Border Background="#0B0B0B" Padding="16,4" VerticalAlignment="Center">
+              <Border.RenderTransform><SkewTransform AngleX="-12"/></Border.RenderTransform>
+              <TextBlock Text="РЕЗУЛЬТАТЫ" FontFamily="Arial Black" FontSize="30" Foreground="#F5F3EE"/>
+            </Border>
+            <TextBlock x:Name="ResSub" Text="" FontFamily="Arial Black" FontSize="13" Foreground="#E1121A" VerticalAlignment="Center" Margin="18,0,0,0"/>
+          </StackPanel>
+          <Grid Grid.Row="1" Margin="0,14,0,8">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="300"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="РАНГ" FontFamily="Arial Black" FontSize="14" Foreground="#0B0B0B" HorizontalAlignment="Center"/>
+              <Grid x:Name="ResRankBox" HorizontalAlignment="Center" RenderTransformOrigin="0.5,0.5" Opacity="0">
+                <Grid.RenderTransform>
+                  <TransformGroup>
+                    <ScaleTransform x:Name="ResRankScale" ScaleX="1" ScaleY="1"/>
+                    <RotateTransform Angle="-10"/>
+                  </TransformGroup>
+                </Grid.RenderTransform>
+                <TextBlock x:Name="ResRankShadow" Text="S" FontFamily="Arial Black" FontSize="190" Foreground="#0B0B0B">
+                  <TextBlock.RenderTransform><TranslateTransform X="9" Y="9"/></TextBlock.RenderTransform>
+                </TextBlock>
+                <TextBlock x:Name="ResRank" Text="S" FontFamily="Arial Black" FontSize="190" Foreground="#E1121A"/>
+              </Grid>
+              <Viewbox MaxWidth="290" StretchDirection="DownOnly" HorizontalAlignment="Center">
+                <TextBlock x:Name="ResBestName" Text="" FontFamily="Arial Black" FontSize="22" Foreground="#0B0B0B"/>
+              </Viewbox>
+              <TextBlock x:Name="ResBestStats" Text="" FontFamily="Consolas" FontSize="14" Foreground="#55524D" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Margin="24,0,0,0">
+              <StackPanel x:Name="ResRows"/>
+              <TextBlock x:Name="ResFoot" Style="{StaticResource Hint}" Text="" Margin="0,10,0,0"/>
+            </StackPanel>
+          </Grid>
+          <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button x:Name="BtnResClose" Style="{StaticResource P5Btn}" Content="ЗАКРЫТЬ" Width="150"/>
+            <Button x:Name="BtnResEdit" Style="{StaticResource P5Btn}" Content="В КОНСТРУКТОР" Width="190"/>
+            <Button x:Name="BtnResInstall" Style="{StaticResource P5Btn}" Content="★ В СЛУЖБУ" Width="170"/>
+            <Button x:Name="BtnResRun" Style="{StaticResource P5BtnRed}" Content="▶ ЗАПУСТИТЬ" Width="190"/>
+          </StackPanel>
+        </Grid>
+      </Grid>
+    </Grid>
+
     <Grid x:Name="Confirm" Background="#D9000000" Visibility="Collapsed">
       <Grid Width="620" Height="250" HorizontalAlignment="Center" VerticalAlignment="Center">
         <Grid.RenderTransform><RotateTransform Angle="-3"/></Grid.RenderTransform>
@@ -1121,6 +1196,68 @@ $BrushAmber = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.M
 
 function New-Duration([int]$ms) { New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds($ms)) }
 
+# ---------------------------------------------------------------- sound
+# Original synthesized sounds (utils\sfx, made by launcher\make_sfx.py).
+# Loaded into memory with the volume baked in, so files are never locked.
+try {
+    Add-Type -Namespace ZarpetP3R -Name Sfx -MemberDefinition @"
+public static byte[] Scale(byte[] wav, double vol) {
+    byte[] o = (byte[])wav.Clone();
+    int i = 12;
+    while (i + 8 <= o.Length) {
+        string id = System.Text.Encoding.ASCII.GetString(o, i, 4);
+        int len = System.BitConverter.ToInt32(o, i + 4);
+        if (id == "data") {
+            int end = System.Math.Min(o.Length - 1, i + 8 + len);
+            for (int k = i + 8; k + 1 <= end; k += 2) {
+                int v = (short)(o[k] | (o[k + 1] << 8));
+                v = (int)System.Math.Round(v * vol);
+                if (v > 32767) v = 32767; if (v < -32768) v = -32768;
+                o[k] = (byte)(v & 0xFF); o[k + 1] = (byte)((v >> 8) & 0xFF);
+            }
+            break;
+        }
+        i += 8 + len + (len & 1);
+    }
+    return o;
+}
+"@
+} catch { }
+$SfxDir  = Join-Path $Utils 'sfx'
+$SndFile = Join-Path $Utils 'sound.txt'
+$script:Snd = @{ On = $true; Vol = 60 }
+if (Test-Path -LiteralPath $SndFile) {
+    foreach ($line in [IO.File]::ReadAllLines($SndFile)) {
+        if ($line -match '^\s*on\s*=\s*([01])') { $script:Snd.On = $Matches[1] -eq '1' }
+        elseif ($line -match '^\s*volume\s*=\s*(\d+)') { $script:Snd.Vol = [Math]::Min(100, [Math]::Max(5, [int]$Matches[1])) }
+    }
+}
+$script:SfxPlayers = @{}
+function Load-Sfx {
+    $script:SfxPlayers = @{}
+    if (-not (Test-Path -LiteralPath $SfxDir)) { return }
+    foreach ($f in @(Get-ChildItem -LiteralPath $SfxDir -Filter '*.wav' -File)) {
+        try {
+            $bytes = [IO.File]::ReadAllBytes($f.FullName)
+            try { $bytes = [ZarpetP3R.Sfx]::Scale($bytes, $script:Snd.Vol / 100.0) } catch { }
+            $pl = New-Object System.Media.SoundPlayer (New-Object System.IO.MemoryStream (,$bytes))
+            $pl.Load()
+            $script:SfxPlayers[$f.BaseName] = $pl
+        } catch { }
+    }
+}
+function Save-Snd {
+    $on = 0; if ($script:Snd.On) { $on = 1 }
+    [IO.File]::WriteAllText($SndFile, "on=$on`r`nvolume=$($script:Snd.Vol)`r`n", [Text.Encoding]::ASCII)
+}
+function Play-Sfx([string]$name) {
+    if (-not $script:Snd.On) { return }
+    if (-not $window.IsVisible) { return }
+    $pl = $script:SfxPlayers[$name]
+    if ($pl) { try { $pl.Play() } catch { } }
+}
+Load-Sfx
+
 # ---------------------------------------------------------------- log / toast / confirm
 $LogDir = Join-Path $Utils 'logs'
 function Write-Log([string]$text) {
@@ -1141,6 +1278,7 @@ function Write-Log([string]$text) {
 }
 
 function Show-Toast([string]$title, [string]$sub, [bool]$bad = $false) {
+    if ($bad) { Play-Sfx 'fail' } else { Play-Sfx 'ok' }
     $ui.ToastTitle.Text = $title
     $ui.ToastTitleShadow.Text = $title
     $ui.ToastSub.Text = $sub
@@ -1166,6 +1304,7 @@ function Ask-Confirm([string]$text, [scriptblock]$onYes) {
     $script:ConfirmYes = $onYes
     $ui.ConfirmText.Text = $text
     $ui.Confirm.Visibility = 'Visible'
+    Play-Sfx 'open'
 }
 
 # ---------------------------------------------------------------- async runner
@@ -1472,6 +1611,7 @@ function Load-Settings {
         $as = $null; try { $as = Get-AutostartScript } catch { }
         if ($null -ne $as) { $ui.AsOn.IsChecked = $true } else { $ui.AsOff.IsChecked = $true }
         Load-WdPanel
+        Load-SndPanel
 
         $script:Fakes = Get-Fakes
         $names = @($script:Fakes | ForEach-Object { $_.Name })
@@ -2138,9 +2278,14 @@ function New-TuneRow($r, [int]$rank, [bool]$best) {
     $null = $g.Children.Add($bg)
     $fg = $BrushInk; if ($best) { $fg = $BrushPaper }
 
-    $t0 = New-Object System.Windows.Controls.TextBlock
-    $t0.Text = $(if ($rank -gt 0) { "$rank" } else { '·' }); $t0.FontFamily = 'Arial Black'; $t0.FontSize = 18
-    $t0.Foreground = $BrushRed; $t0.HorizontalAlignment = 'Center'; $t0.VerticalAlignment = 'Center'
+    if ($rank -gt 0) {
+        $t0 = New-RankBadge (Get-TuneRank $r) 12
+        $t0.ToolTip = "Место $rank"
+    } else {
+        $t0 = New-Object System.Windows.Controls.TextBlock
+        $t0.Text = '·'; $t0.FontFamily = 'Arial Black'; $t0.FontSize = 18
+        $t0.Foreground = $BrushRed; $t0.HorizontalAlignment = 'Center'; $t0.VerticalAlignment = 'Center'
+    }
     $t1 = New-Object System.Windows.Controls.TextBlock
     $t1.Text = $r.Label; $t1.FontWeight = [System.Windows.FontWeights]::Bold; $t1.FontSize = 13.5; $t1.Foreground = $fg
     $t1.VerticalAlignment = 'Center'; $t1.TextTrimming = 'CharacterEllipsis'; $t1.Margin = '6,3,6,3'
@@ -2222,17 +2367,21 @@ function Start-Tune([string[]]$AutoGroups = $null, [int]$AutoCurrentOk = -1) {
         if ($res.Best) {
             $ui.TuneStatus.Text = "Лучший вариант: $($res.Best.Label) — $($res.Best.Ok)/$($res.Best.Total), $($res.Best.Ms) мс. Отчёт: $(Split-Path -Leaf $res.Report)"
             Write-Log "Автоподбор: лучший — $($res.Best.Label) ($($res.Best.Ok)/$($res.Best.Total), $($res.Best.Ms) мс). Отчёт: $($res.Report)"
-            if ($res.Cancelled) { Show-Toast 'ОСТАНОВЛЕНО' "лучший пока: $($res.Best.Label)" } else { Show-Toast 'НАЙДЕНО!' $res.Best.Label }
+            if ($res.Cancelled -or $ctx.Auto -or -not $window.IsVisible) {
+                if ($res.Cancelled) { Show-Toast 'ОСТАНОВЛЕНО' "лучший пока: $($res.Best.Label)" } else { Show-Toast 'НАЙДЕНО!' $res.Best.Label }
+            }
         } else {
             $ui.TuneStatus.Text = 'Ни один вариант не запустился. Откройте ДИАГНОСТИКУ.'
             Show-Toast 'ПРОВАЛ!' 'ничего не запустилось' $true
         }
         if ($ctx.Auto) { if (Complete-WdFix $res $ctx) { Update-Busy; return } }
+        elseif ($res.Sorted -and @($res.Sorted).Count -gt 0) { $script:ShowResultsFor = $res }
         if ($ctx.Manual -and @(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $Root ($ctx.Manual + '.bat')))) {
             Write-Log "Возвращаю ручной запуск: $($ctx.Manual)"
             Start-Strategy $ctx.Manual
         }
         Update-Busy
+        if ($script:ShowResultsFor) { $r0 = $script:ShowResultsFor; $script:ShowResultsFor = $null; if ($window.IsVisible) { Show-Results $r0 } }
     } $ctx
     Update-Busy
 }
@@ -2385,6 +2534,182 @@ function Test-Builder {
     } $copy
 }
 
+# ---------------------------------------------------------------- results screen
+function Get-TuneRank($r) {
+    if (-not $r -or -not $r.Started -or $r.Total -le 0 -or $r.Ok -le 0) { return '—' }
+    $q = $r.Ok / $r.Total
+    if ($q -ge 0.95) { return 'S' }
+    if ($q -ge 0.85) { return 'A' }
+    if ($q -ge 0.70) { return 'B' }
+    if ($q -ge 0.50) { return 'C' }
+    return 'D'
+}
+function Get-RankBrushes([string]$rank) {
+    switch ($rank) {
+        'S' { return @($BrushRed, $BrushPaper) }
+        'A' { return @($BrushInk, $BrushPaper) }
+        'B' { return @($BrushPaper, $BrushInk) }
+        default { return @($BrushGray, $BrushPaper) }
+    }
+}
+function New-RankBadge([string]$rank, [double]$size = 18) {
+    $b = Get-RankBrushes $rank
+    $bd = New-Object System.Windows.Controls.Border
+    $bd.Background = $b[0]; $bd.BorderBrush = $BrushInk; $bd.BorderThickness = '2'
+    $bd.Width = $size * 1.7; $bd.Height = $size * 1.55; $bd.HorizontalAlignment = 'Center'; $bd.VerticalAlignment = 'Center'
+    $bd.RenderTransform = New-Object System.Windows.Media.SkewTransform(-10, 0)
+    $tb = New-Object System.Windows.Controls.TextBlock
+    $tb.Text = $rank; $tb.FontFamily = 'Arial Black'; $tb.FontSize = $size; $tb.Foreground = $b[1]
+    $tb.HorizontalAlignment = 'Center'; $tb.VerticalAlignment = 'Center'
+    $bd.Child = $tb
+    return $bd
+}
+
+function New-ResultRow($r, [int]$place) {
+    $rank = Get-TuneRank $r
+    $g = New-Object System.Windows.Controls.Grid
+    $g.Margin = '0,3,0,3'; $g.Height = 40; $g.Opacity = 0
+    foreach ($w in @(44, 52, 0, 130)) {
+        $cd = New-Object System.Windows.Controls.ColumnDefinition
+        if ($w -gt 0) { $cd.Width = New-Object System.Windows.GridLength $w } else { $cd.Width = New-Object System.Windows.GridLength 1, ([System.Windows.GridUnitType]::Star) }
+        $g.ColumnDefinitions.Add($cd)
+    }
+    $bg = New-Object System.Windows.Shapes.Polygon
+    $bg.Points = [System.Windows.Media.PointCollection]::Parse('0.01,0 1,0.08 0.99,1 0,0.9')
+    $bg.Stretch = 'Fill'
+    if ($place -eq 1) { $bg.Fill = $BrushInk } else { $bg.Fill = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(0x1C, 0x0B, 0x0B, 0x0B)) }
+    [System.Windows.Controls.Grid]::SetColumnSpan($bg, 4)
+    $null = $g.Children.Add($bg)
+    $fg = $BrushInk; if ($place -eq 1) { $fg = $BrushPaper }
+    $n = New-Object System.Windows.Controls.TextBlock
+    $n.Text = "$place"; $n.FontFamily = 'Arial Black'; $n.FontSize = 20; $n.Foreground = $BrushRed
+    $n.HorizontalAlignment = 'Center'; $n.VerticalAlignment = 'Center'
+    $badge = New-RankBadge $rank 16
+    [System.Windows.Controls.Grid]::SetColumn($badge, 1)
+    $name = New-Object System.Windows.Controls.TextBlock
+    $name.Text = $r.Label; $name.FontFamily = 'Arial Black'; $name.FontSize = 14; $name.Foreground = $fg
+    $name.VerticalAlignment = 'Center'; $name.TextTrimming = 'CharacterEllipsis'; $name.Margin = '10,0,6,0'
+    if ($r.Failed -and $r.Failed.Count) { $name.ToolTip = 'Не открылись: ' + ($r.Failed -join ', ') }
+    [System.Windows.Controls.Grid]::SetColumn($name, 2)
+    $st = New-Object System.Windows.Controls.TextBlock
+    if ($r.Started) { $st.Text = "$($r.Ok)/$($r.Total) · $($r.Ms) мс" } else { $st.Text = 'не запустилась' }
+    $st.FontFamily = 'Consolas'; $st.FontSize = 13; $st.Foreground = $fg; $st.VerticalAlignment = 'Center'; $st.Margin = '0,0,12,0'
+    $st.HorizontalAlignment = 'Right'
+    [System.Windows.Controls.Grid]::SetColumn($st, 3)
+    foreach ($c in @($n, $badge, $name, $st)) { $null = $g.Children.Add($c) }
+    $g.RenderTransform = New-Object System.Windows.Media.TranslateTransform(80, 0)
+    return $g
+}
+
+function Show-Results($res) {
+    if (-not $res -or -not $res.Sorted -or @($res.Sorted).Count -eq 0) { return }
+    $sorted = @($res.Sorted)
+    $best = $res.Best; if (-not $best) { $best = $sorted[0] }
+    $rank = Get-TuneRank $best
+    $sub = $(if ($res.Mode -eq 'params') { "ПАРАМЕТРЫ: $($res.Base)" } else { 'ВСЕ СТРАТЕГИИ' })
+    if ($res.Cancelled) { $sub += ' · ОСТАНОВЛЕНО' }
+    $ui.ResSub.Text = $sub + " · ВАРИАНТОВ: $($sorted.Count)"
+    $ui.ResRank.Text = $rank; $ui.ResRankShadow.Text = $rank
+    switch ($rank) {
+        'S' { $ui.ResRank.Foreground = $BrushRed; $ui.ResRankShadow.Foreground = $BrushInk }
+        { $_ -in @('A', 'B') } { $ui.ResRank.Foreground = $BrushInk; $ui.ResRankShadow.Foreground = $BrushRed }
+        default { $ui.ResRank.Foreground = $BrushGray; $ui.ResRankShadow.Foreground = $BrushInk }
+    }
+    $ui.ResBestName.Text = $best.Label
+    if ($best.Started) { $ui.ResBestStats.Text = "$($best.Ok)/$($best.Total) проверок · $($best.Ms) мс" } else { $ui.ResBestStats.Text = 'ничего не запустилось' }
+    $foot = ''
+    if ($res.Baseline) { $foot = "Без обхода: $($res.Baseline.Ok)/$($res.Baseline.Total). " }
+    $foot += 'Ранги: S ≥ 95% проверок, A ≥ 85%, B ≥ 70%, C ≥ 50%.'
+    if ($sorted.Count -gt 6) { $foot += " Ещё $($sorted.Count - 6) — в разделе ПОДБОР." }
+    $ui.ResFoot.Text = $foot
+    $hasBest = [bool]($res.Best -and $res.Best.Ok -gt 0)
+    $ui.BtnResRun.IsEnabled = $hasBest; $ui.BtnResInstall.IsEnabled = $hasBest; $ui.BtnResEdit.IsEnabled = $hasBest
+
+    $ui.ResRows.Children.Clear()
+    $rows = @()
+    $place = 0
+    foreach ($r in ($sorted | Select-Object -First 6)) { $place++; $row = New-ResultRow $r $place; $null = $ui.ResRows.Children.Add($row); $rows += $row }
+
+    $ui.ResRankBox.Opacity = 0
+    $ui.Results.Visibility = 'Visible'
+    Play-Sfx 'open'
+    $slide = New-Object System.Windows.Media.Animation.DoubleAnimation
+    $slide.From = -260; $slide.To = 0; $slide.Duration = New-Duration 260
+    $ce = New-Object System.Windows.Media.Animation.CubicEase; $ce.EasingMode = 'EaseOut'; $slide.EasingFunction = $ce
+    $ui.ResCardMove.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, $slide)
+
+    # rows tick in one by one, then the rank letter slams down
+    $script:ResQueue = New-Object System.Collections.Queue
+    foreach ($row in $rows) { $script:ResQueue.Enqueue($row) }
+    if ($script:ResTimer) { $script:ResTimer.Stop() }
+    $script:ResTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $script:ResTimer.Interval = [TimeSpan]::FromMilliseconds(110)
+    $script:ResSkip = 3
+    $script:ResTimer.Add_Tick({
+        if ($script:ResSkip -gt 0) { $script:ResSkip--; return }
+        if ($script:ResQueue.Count -gt 0) {
+            $row = $script:ResQueue.Dequeue()
+            $fade = New-Object System.Windows.Media.Animation.DoubleAnimation(0, 1, (New-Duration 160))
+            $mv = New-Object System.Windows.Media.Animation.DoubleAnimation(80, 0, (New-Duration 200))
+            $e2 = New-Object System.Windows.Media.Animation.CubicEase; $e2.EasingMode = 'EaseOut'; $mv.EasingFunction = $e2
+            $row.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $fade)
+            $row.RenderTransform.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, $mv)
+            Play-Sfx 'tick'
+            return
+        }
+        $script:ResTimer.Stop()
+        $ui.ResRankBox.Opacity = 1
+        $ease = New-Object System.Windows.Media.Animation.BackEase; $ease.EasingMode = 'EaseOut'; $ease.Amplitude = 0.6
+        foreach ($prop in @([System.Windows.Media.ScaleTransform]::ScaleXProperty, [System.Windows.Media.ScaleTransform]::ScaleYProperty)) {
+            $a = New-Object System.Windows.Media.Animation.DoubleAnimation
+            $a.From = 3.2; $a.To = 1; $a.Duration = New-Duration 300; $a.EasingFunction = $ease
+            $ui.ResRankScale.BeginAnimation($prop, $a)
+        }
+        Play-Sfx 'rank'
+    })
+    $script:ResTimer.Start()
+}
+function Hide-Results {
+    if ($script:ResTimer) { $script:ResTimer.Stop() }
+    $ui.Results.Visibility = 'Collapsed'
+}
+$ui.BtnResClose.Add_Click({ Hide-Results })
+$ui.BtnResRun.Add_Click({ Hide-Results; $n = Get-TuneBestStrategy; if ($n) { $ui.StrategyList.SelectedItem = $n; Start-Strategy $n } })
+$ui.BtnResInstall.Add_Click({
+    Hide-Results
+    $n = Get-TuneBestStrategy
+    if ($n) { Ask-Confirm "Установить «$n» как службу?" { Install-Strategy (Get-TuneBestStrategy) } }
+})
+$ui.BtnResEdit.Add_Click({ Hide-Results; $ui.BtnTuneEdit.RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent))) })
+
+# ---------------------------------------------------------------- sound settings
+function Load-SndPanel {
+    if ($script:Snd.On) { $ui.SndOn.IsChecked = $true } else { $ui.SndOff.IsChecked = $true }
+    $hit = $false
+    foreach ($rb in @($ui.Vol30, $ui.Vol60, $ui.Vol100)) { if ([int]$rb.Tag -eq $script:Snd.Vol) { $rb.IsChecked = $true; $hit = $true } }
+    if (-not $hit) { $ui.Vol60.IsChecked = $true }
+}
+$ui.SndOn.Add_Checked({ if ($script:Loading) { return }; $script:Snd.On = $true; Save-Snd; Play-Sfx 'ok' })
+$ui.SndOff.Add_Checked({ if ($script:Loading) { return }; $script:Snd.On = $false; Save-Snd })
+foreach ($rb in @($ui.Vol30, $ui.Vol60, $ui.Vol100)) {
+    $rb.Add_Checked({
+        param($sender)
+        if ($script:Loading) { return }
+        $script:Snd.Vol = [int]$sender.Tag; Save-Snd; Load-Sfx; Play-Sfx 'ok'
+    })
+}
+# every button / chip click
+try {
+    [System.Windows.EventManager]::RegisterClassHandler([System.Windows.Controls.Primitives.ButtonBase],
+        [System.Windows.Controls.Primitives.ButtonBase]::ClickEvent,
+        [System.Windows.RoutedEventHandler]{
+            param($sender, $e)
+            if ($sender -is [System.Windows.Controls.RadioButton] -and $sender.GroupName -eq 'Nav') { return }   # nav plays its own
+            if ($sender -in @($ui.SndOn, $ui.Vol30, $ui.Vol60, $ui.Vol100)) { return }                         # they preview 'ok'
+            Play-Sfx 'click'
+        })
+} catch { }
+
 # ---------------------------------------------------------------- navigation
 $Sections = [ordered]@{
     NavLaunch   = 'PanelLaunch'
@@ -2398,6 +2723,7 @@ $Sections = [ordered]@{
 }
 
 function Show-Section([string]$nav) {
+    if ($script:SessionStarted) { Play-Sfx 'nav' }
     foreach ($k in $Sections.Keys) { $ui[$Sections[$k]].Visibility = 'Collapsed' }
     $panel = $ui[$Sections[$nav]]
     $panel.Visibility = 'Visible'
@@ -2649,6 +2975,10 @@ $ui.BtnTests.Add_Click({
 })
 
 $window.Add_PreviewKeyDown({
+    if ($ui.Results.Visibility -eq 'Visible' -and $ui.Confirm.Visibility -ne 'Visible') {
+        if ($_.Key -eq 'Escape') { Hide-Results; $_.Handled = $true }
+        return
+    }
     if ($ui.Confirm.Visibility -eq 'Visible') {
         if ($_.Key -eq 'Escape') { $ui.BtnNo.RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent))); $_.Handled = $true }
         elseif ($_.Key -eq 'Enter') { $ui.BtnYes.RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent))); $_.Handled = $true }
@@ -2828,6 +3158,7 @@ function Complete-WdCheck {
     if ($j.Manual) { Show-Toast 'НЕ РАБОТАЕТ!' ($broken -join '; ') $true }
     if ($script:WdState.Alerted) { return }
     $script:WdState.Alerted = $true
+    Play-Sfx 'alert'
     if ($script:Wd.Mode -eq 'fix' -and -not $script:WdState.Fixed) {
         $script:WdState.Fixed = $true
         Write-Log 'Сторож: стратегия перестала работать — запускаю подбор по всем стратегиям.'
