@@ -19,6 +19,16 @@ $Utils = Join-Path $Root 'utils'
 $ServiceBat = Join-Path $Root 'service.bat'
 $GuiLastFile = Join-Path $Utils 'gui_last_strategy.txt'
 
+# Already running (e.g. in the tray)? Ask that copy to show its window and quit.
+if (-not $Updated -and -not $ResumeService -and -not $ResumeManual) {
+    try {
+        $showEv = [Threading.EventWaitHandle]::OpenExisting('Local\ZarpetP3R-Show', [Security.AccessControl.EventWaitHandleRights]'Modify, Synchronize')
+        if (-not $Tray) { [void]$showEv.Set() }
+        $showEv.Dispose()
+        exit
+    } catch { }
+}
+
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     $argLine = '-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "' + $PSCommandPath + '"'
@@ -61,7 +71,29 @@ if (-not (Test-Path -LiteralPath $UpdaterLib)) {
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 # tells the background updater that the GUI is open (it then leaves updates to us)
 $script:GuiMutex = $null
-try { $script:GuiMutex = New-Object System.Threading.Mutex($false, $ZUpdMutex) } catch { }
+$script:ShowEvent = $null
+try {
+    $created = $false
+    $script:GuiMutex = [System.Threading.Mutex]::new($false, $ZUpdMutex, [ref]$created)
+    if (-not $created -and -not $Updated -and -not $ResumeService -and -not $ResumeManual) {
+        # another elevated copy is running: bring it up and leave
+        try { $e = [Threading.EventWaitHandle]::OpenExisting('Local\ZarpetP3R-Show'); if (-not $Tray) { [void]$e.Set() }; $e.Dispose() } catch { }
+        exit
+    }
+} catch { }
+try {
+    # the user (non-elevated) may signal this event: second launch = show the window
+    $evSec = New-Object System.Security.AccessControl.EventWaitHandleSecurity
+    foreach ($sid in @([Security.Principal.WindowsIdentity]::GetCurrent().User,
+                       (New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')),
+                       (New-Object Security.Principal.SecurityIdentifier('S-1-5-4')))) {
+        $evSec.AddAccessRule((New-Object System.Security.AccessControl.EventWaitHandleAccessRule($sid, 'Modify, Synchronize', 'Allow')))
+    }
+    $evNew = $false
+    $script:ShowEvent = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, 'Local\ZarpetP3R-Show', [ref]$evNew, $evSec)
+} catch {
+    try { $script:ShowEvent = New-Object Threading.EventWaitHandle($false, [Threading.EventResetMode]::AutoReset, 'Local\ZarpetP3R-Show') } catch { }
+}
 
 $AutoTuneLib = Join-Path $Utils 'autotune.ps1'
 if (-not (Test-Path -LiteralPath $AutoTuneLib)) {
@@ -847,6 +879,38 @@ $xaml = @'
                   <Button x:Name="BtnFakeSave" Grid.Column="2" Style="{StaticResource P5BtnRed}" Content="ЗАМЕНИТЬ" VerticalAlignment="Bottom" FontSize="17" Height="40"/>
                 </Grid>
 
+                <Border Style="{StaticResource P5Label}">
+                  <TextBlock Style="{StaticResource P5LabelText}" Text="АВТОЗАПУСК"/>
+                </Border>
+                <TextBlock Style="{StaticResource Hint}" Text="Запускать ZarpetP3R вместе с Windows сразу в трей — без окна и без запроса прав (через Планировщик задач). Звезда в трее цветная, когда обход работает, и серая, когда выключен. Сторож и автообновление работают из трея."/>
+                <WrapPanel>
+                  <RadioButton x:Name="AsOn" GroupName="As" Style="{StaticResource P5Chip}" Content="ВКЛ"/>
+                  <RadioButton x:Name="AsOff" GroupName="As" Style="{StaticResource P5Chip}" Content="ВЫКЛ"/>
+                </WrapPanel>
+
+                <Border Style="{StaticResource P5Label}">
+                  <TextBlock Style="{StaticResource P5LabelText}" Text="СТОРОЖ"/>
+                </Border>
+                <TextBlock Style="{StaticResource Hint}" Text="Пока обход включён, сторож раз в N минут проверяет сайты. Если они перестали открываться, а интернет есть (провайдер сменил блокировку) — уведомит. ЧИНИТЬ САМ — запустит подбор по всем стратегиям и поставит лучшую, если она работает лучше текущей."/>
+                <WrapPanel>
+                  <RadioButton x:Name="WdOff" GroupName="Wd" Style="{StaticResource P5Chip}" Content="ВЫКЛ"/>
+                  <RadioButton x:Name="WdNotify" GroupName="Wd" Style="{StaticResource P5Chip}" Content="УВЕДОМЛЯТЬ"/>
+                  <RadioButton x:Name="WdFix" GroupName="Wd" Style="{StaticResource P5Chip}" Content="ЧИНИТЬ САМ"/>
+                </WrapPanel>
+                <TextBlock Text="КАК ЧАСТО И ЧТО ПРОВЕРЯТЬ" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A" Margin="0,6,0,0"/>
+                <WrapPanel>
+                  <RadioButton x:Name="Wd5" GroupName="WdInt" Style="{StaticResource P5Chip}" Content="5 МИН" Tag="5"/>
+                  <RadioButton x:Name="Wd15" GroupName="WdInt" Style="{StaticResource P5Chip}" Content="15 МИН" Tag="15"/>
+                  <RadioButton x:Name="Wd30" GroupName="WdInt" Style="{StaticResource P5Chip}" Content="30 МИН" Tag="30"/>
+                  <RadioButton x:Name="Wd60" GroupName="WdInt" Style="{StaticResource P5Chip}" Content="ЧАС" Tag="60"/>
+                  <CheckBox x:Name="WdDiscord" Style="{StaticResource P5Check}" Content="DISCORD" Tag="discord"/>
+                  <CheckBox x:Name="WdYoutube" Style="{StaticResource P5Check}" Content="YOUTUBE" Tag="youtube"/>
+                </WrapPanel>
+                <DockPanel Margin="0,4,0,0">
+                  <Button x:Name="BtnWdNow" DockPanel.Dock="Right" Style="{StaticResource P5Btn}" Content="ПРОВЕРИТЬ СЕЙЧАС" Width="200" Height="40"/>
+                  <TextBlock x:Name="WdInfo" Style="{StaticResource Hint}" VerticalAlignment="Center" Text="Ещё не проверял."/>
+                </DockPanel>
+
                 <Border x:Name="RestartNotice" Background="#0B0B0B" Margin="0,18,0,4" Padding="14,8" Visibility="Collapsed">
                   <DockPanel>
                     <Button x:Name="BtnRestart2" DockPanel.Dock="Right" Style="{StaticResource P5BtnRed}" Content="⟳ ПЕРЕЗАПУСК" FontSize="16" Height="36" Margin="10,0,4,4"/>
@@ -1405,6 +1469,9 @@ function Load-Settings {
 
         switch (Get-ZUpdateMode $UpdFile) { 'auto' { $ui.UpdAuto.IsChecked = $true } 'ask' { $ui.UpdOn.IsChecked = $true } default { $ui.UpdOff.IsChecked = $true } }
         Update-TaskInfo
+        $as = $null; try { $as = Get-AutostartScript } catch { }
+        if ($null -ne $as) { $ui.AsOn.IsChecked = $true } else { $ui.AsOff.IsChecked = $true }
+        Load-WdPanel
 
         $script:Fakes = Get-Fakes
         $names = @($script:Fakes | ForEach-Object { $_.Name })
@@ -2109,16 +2176,21 @@ function Load-TuneTargets {
     }
 }
 
-function Start-Tune {
+# $AutoGroups: started by the watchdog — test all strategies on these groups and
+# apply the best one when it beats $AutoCurrentOk (checks passed by the current one)
+function Start-Tune([string[]]$AutoGroups = $null, [int]$AutoCurrentOk = -1) {
     if ($script:Jobs.Count -gt 0) { Write-Log 'Подождите, предыдущее действие ещё выполняется.'; return }
-    $groups = @($ui.TuneTargets.Children | Where-Object { $_.IsChecked } | ForEach-Object { [string]$_.Tag })
+    $auto = [bool]$AutoGroups
+    if ($auto) { $groups = @($AutoGroups) }
+    else { $groups = @($ui.TuneTargets.Children | Where-Object { $_.IsChecked } | ForEach-Object { [string]$_.Tag }) }
     if ($groups.Count -eq 0) { Show-Toast 'СТОП!' 'отметьте, на чём проверять' $true; return }
     $mode = 'all'; $base = ''
-    if ($ui.TuneModeParams.IsChecked) {
+    if (-not $auto -and $ui.TuneModeParams.IsChecked) {
         $mode = 'params'; $base = [string]$ui.TuneBase.SelectedItem
         if (-not $base) { Show-Toast 'СТОП!' 'выберите базовую стратегию' $true; return }
     }
-    $ctx = @{ Manual = ''; Mode = $mode; Base = $base }
+    $ctx = @{ Manual = ''; Mode = $mode; Base = $base; Auto = $auto; CurrentOk = $AutoCurrentOk; Service = '' }
+    if ((Get-SvcState 'zapret') -eq 'Running') { $ctx.Service = Get-InstalledStrategy }
     if ((Get-SvcState 'zapret') -ne 'Running' -and @(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -gt 0) { $ctx.Manual = Get-ManualStrategy }
 
     $sync = [hashtable]::Synchronized(@{})
@@ -2155,6 +2227,7 @@ function Start-Tune {
             $ui.TuneStatus.Text = 'Ни один вариант не запустился. Откройте ДИАГНОСТИКУ.'
             Show-Toast 'ПРОВАЛ!' 'ничего не запустилось' $true
         }
+        if ($ctx.Auto) { if (Complete-WdFix $res $ctx) { Update-Busy; return } }
         if ($ctx.Manual -and @(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $Root ($ctx.Manual + '.bat')))) {
             Write-Log "Возвращаю ручной запуск: $($ctx.Manual)"
             Start-Strategy $ctx.Manual
@@ -2598,7 +2671,10 @@ $window.Dispatcher.Add_UnhandledException({
 # ---------------------------------------------------------------- timers
 $jobTimer = New-Object System.Windows.Threading.DispatcherTimer
 $jobTimer.Interval = [TimeSpan]::FromMilliseconds(150)
-$jobTimer.Add_Tick({ Update-TuneProgress; Complete-Jobs; Check-Launch })
+$jobTimer.Add_Tick({
+    Update-TuneProgress; Complete-Jobs; Check-Launch
+    try { if ($script:ShowEvent -and $script:ShowEvent.WaitOne(0)) { Show-FromTray } } catch { }
+})
 $jobTimer.Start()
 
 $statusTimer = New-Object System.Windows.Threading.DispatcherTimer
@@ -2612,6 +2688,234 @@ $spin.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
 $ui.BusySpin.BeginAnimation([System.Windows.Media.RotateTransform]::AngleProperty, $spin)
 
 
+# ---------------------------------------------------------------- autostart
+$AsTask = 'ZarpetP3R Tray'
+function Get-AutostartScript {
+    $t = Get-ScheduledTask -TaskName $AsTask -ErrorAction SilentlyContinue
+    if (-not $t) { return $null }
+    $a = @($t.Actions)[0]
+    if ($a -and $a.Arguments -match '-File "([^"]+)"') { return $Matches[1] }
+    return ''
+}
+function Set-Autostart([bool]$on) {
+    if ($on) {
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $gui = Join-Path $Utils 'zapret-gui.ps1'
+        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -WorkingDirectory $Root `
+            -Argument ('-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "' + $gui + '" -Tray')
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $me
+        $trigger.Delay = 'PT15S'
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+            -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+        $principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest
+        $null = Register-ScheduledTask -TaskName $AsTask -Action $action -Trigger $trigger -Settings $settings `
+            -Principal $principal -Description 'ZarpetP3R: start in the tray at logon' -Force
+    } elseif (Get-ScheduledTask -TaskName $AsTask -ErrorAction SilentlyContinue) {
+        Unregister-ScheduledTask -TaskName $AsTask -Confirm:$false
+    }
+}
+$ui.AsOn.Add_Checked({
+    if ($script:Loading) { return }
+    try { Set-Autostart $true; Write-Log 'Автозапуск в трее включён.'; Show-Toast 'АВТОЗАПУСК!' 'вместе с Windows, в трей' }
+    catch { Write-Log ('Не удалось включить автозапуск: ' + $_.Exception.Message); Show-Toast 'ОШИБКА!' 'автозапуск не включился' $true; $script:Loading = $true; $ui.AsOff.IsChecked = $true; $script:Loading = $false }
+})
+$ui.AsOff.Add_Checked({
+    if ($script:Loading) { return }
+    try { Set-Autostart $false; Write-Log 'Автозапуск выключен.' } catch { Write-Log ('Автозапуск: ' + $_.Exception.Message) }
+})
+
+# ---------------------------------------------------------------- watchdog
+$WdFile = Join-Path $Utils 'watchdog.txt'
+function Get-WdConfig {
+    $c = @{ Mode = 'off'; Interval = 15; Groups = @('discord', 'youtube') }
+    if (Test-Path -LiteralPath $WdFile) {
+        foreach ($line in [IO.File]::ReadAllLines($WdFile)) {
+            if ($line -match '^\s*mode\s*=\s*(off|notify|fix)\s*$') { $c.Mode = $Matches[1] }
+            elseif ($line -match '^\s*interval\s*=\s*(\d+)\s*$') { $c.Interval = [Math]::Max(1, [int]$Matches[1]) }
+            elseif ($line -match '^\s*groups\s*=\s*(.*)$') { $c.Groups = @($Matches[1].Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -in @('discord', 'youtube') }) }
+        }
+    }
+    return $c
+}
+function Save-WdConfig {
+    $c = $script:Wd
+    $text = "mode=$($c.Mode)`r`ninterval=$($c.Interval)`r`ngroups=$($c.Groups -join ',')`r`n"
+    [IO.File]::WriteAllText($WdFile, $text, [Text.Encoding]::ASCII)
+}
+$script:Wd = Get-WdConfig
+$script:WdState = @{ Fails = 0; Alerted = $false; Fixed = $false; Next = (Get-Date).AddMinutes(2); Manual = $false }
+$script:WdJob = $null
+
+function Test-BypassActive {
+    ((Get-SvcState 'zapret') -eq 'Running') -or (@(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -gt 0)
+}
+
+function Reset-WdIncident([bool]$tell = $false) {
+    if ($tell -and $script:WdState.Alerted) {
+        Write-Log 'Сторож: сайты снова открываются.'
+        Show-TrayTip 'ZarpetP3R' 'Обход снова работает.'
+    }
+    $script:WdState.Fails = 0; $script:WdState.Alerted = $false; $script:WdState.Fixed = $false
+}
+
+function Start-WdCheck([bool]$manual = $false) {
+    if ($script:WdJob) { return }
+    $script:WdState.Next = (Get-Date).AddMinutes($script:Wd.Interval)
+    if (-not $manual -and ($script:Jobs.Count -gt 0 -or $script:TuneSync)) { $script:WdState.Next = (Get-Date).AddMinutes(1); return }
+    if (-not (Test-BypassActive)) {
+        Reset-WdIncident
+        $ui.WdInfo.Text = (Get-Date).ToString('HH:mm') + ' — обход выключен, проверять нечего.'
+        if ($manual) { Show-Toast 'СТОП!' 'обход выключен' $true }
+        return
+    }
+    $groups = @($script:Wd.Groups)
+    if ($groups.Count -eq 0) { $groups = @('discord') }
+    $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
+    foreach ($kv in @{ AutoTunePath = $AutoTunePath; Groups = $groups }.GetEnumerator()) { $rs.SessionStateProxy.SetVariable($kv.Key, $kv.Value) }
+    $ps = [powershell]::Create(); $ps.Runspace = $rs
+    $null = $ps.AddScript({
+        . $AutoTunePath
+        $t = @(Get-TuneTargets $Groups)
+        $t += [pscustomobject]@{ Name = 'Control'; Url = 'https://www.microsoft.com'; Group = 'control' }
+        $c = Invoke-TargetChecks $t 6
+        [pscustomobject]@{ Targets = $t; Checks = @($c) }
+    })
+    $script:WdJob = [pscustomobject]@{ PS = $ps; RS = $rs; H = $ps.BeginInvoke(); Manual = $manual }
+    if ($manual) { $ui.WdInfo.Text = 'Проверяю...' }
+}
+
+function Complete-WdCheck {
+    $j = $script:WdJob
+    if (-not $j -or -not $j.H.IsCompleted) { return }
+    $script:WdJob = $null
+    $res = $null
+    try { $res = $j.PS.EndInvoke($j.H) | Select-Object -Last 1 } catch { }
+    try { $j.PS.Dispose(); $j.RS.Close(); $j.RS.Dispose() } catch { }
+    if (-not $res) { $ui.WdInfo.Text = 'Проверка не удалась.'; return }
+
+    $okByName = @{}
+    foreach ($c in $res.Checks) { if ($c.Ok) { $okByName[$c.Name] = $true } }
+    $stamp = (Get-Date).ToString('HH:mm')
+    if (-not $okByName['Control']) {
+        $ui.WdInfo.Text = "$stamp — нет интернета, пропускаю."
+        if ($j.Manual) { Show-Toast 'НЕТ СЕТИ' 'microsoft.com не открывается' $true }
+        return
+    }
+    $parts = @(); $broken = @(); $okTotal = 0
+    foreach ($g in @($res.Targets | Where-Object { $_.Group -ne 'control' } | Group-Object Group)) {
+        $ok = @($g.Group | Where-Object { $okByName[$_.Name] }).Count
+        $okTotal += $ok
+        $nice = $g.Name.Substring(0, 1).ToUpper() + $g.Name.Substring(1)
+        $parts += "$nice $ok/$($g.Count)"
+        if ($ok * 2 -lt $g.Count) {
+            $bad = @($g.Group | Where-Object { -not $okByName[$_.Name] } | ForEach-Object { $_.Name })
+            $broken += "$nice (" + ($bad -join ', ') + ')'
+        }
+    }
+    $ui.WdInfo.Text = "$stamp — " + ($parts -join ' · ')
+    if ($broken.Count -eq 0) {
+        Reset-WdIncident $true
+        if ($j.Manual) { Show-Toast 'ВСЁ ОК!' ($parts -join ' · ') }
+        return
+    }
+
+    $script:WdState.Fails++
+    Write-Log ('Сторож: не открывается — ' + ($broken -join '; '))
+    if ($script:WdState.Fails -lt 2 -and -not $j.Manual) {
+        $script:WdState.Next = (Get-Date).AddMinutes(1)   # double-check before raising the alarm
+        return
+    }
+    if ($j.Manual) { Show-Toast 'НЕ РАБОТАЕТ!' ($broken -join '; ') $true }
+    if ($script:WdState.Alerted) { return }
+    $script:WdState.Alerted = $true
+    if ($script:Wd.Mode -eq 'fix' -and -not $script:WdState.Fixed) {
+        $script:WdState.Fixed = $true
+        Write-Log 'Сторож: стратегия перестала работать — запускаю подбор по всем стратегиям.'
+        Show-TrayTip 'Стратегия перестала работать' ('Не открывается: ' + ($broken -join '; ') + '. Подбираю новую...') 'Warning'
+        if (-not $j.Manual) { Show-Toast 'ПОДБОР!' 'ищу рабочую стратегию' $true }
+        Start-Tune $script:Wd.Groups $okTotal
+    } else {
+        Show-TrayTip 'Стратегия перестала работать' ('Не открывается: ' + ($broken -join '; ') + '. Откройте ПОДБОР.') 'Warning'
+        if ($window.IsVisible -and -not $j.Manual) { Show-Toast 'НЕ РАБОТАЕТ!' 'попробуйте ПОДБОР' $true }
+    }
+}
+
+# called by Start-Tune's completion when the watchdog started it; $true = handled
+function Complete-WdFix($res, $ctx) {
+    $best = $res.Best
+    if (-not $best -or $res.Cancelled) {
+        Write-Log 'Сторож: подбор не нашёл замену, оставляю как было.'
+        Show-TrayTip 'ZarpetP3R' 'Рабочей стратегии не нашлось. Откройте ПОДБОР или ДИАГНОСТИКУ.' 'Warning'
+        return $false
+    }
+    $current = $ctx.Service
+    if (-not $current) { $current = $ctx.Manual }
+    if ($best.Label -eq $current -or $best.Ok -le $ctx.CurrentOk) {
+        Write-Log "Сторож: лучшая стратегия — $($best.Label) ($($best.Ok)/$($best.Total)), не лучше текущей. Оставляю."
+        Show-TrayTip 'ZarpetP3R' "Лучше текущей стратегии не нашлось ($($best.Label))." 'Warning'
+        return $false
+    }
+    if ($ctx.Service) {
+        Write-Log "Сторож: ставлю службой $($best.Label) ($($best.Ok)/$($best.Total)) вместо $($ctx.Service)"
+        Install-Strategy $best.Label
+    } else {
+        Write-Log "Сторож: запускаю $($best.Label) ($($best.Ok)/$($best.Total)) вместо $($ctx.Manual)"
+        Start-Strategy $best.Label
+    }
+    Show-TrayTip 'Стратегия заменена' "$($best.Label): $($best.Ok)/$($best.Total) проверок"
+    Show-Toast 'ПОЧИНЕНО!' $best.Label
+    Reset-WdIncident
+    return $true
+}
+
+function Load-WdPanel {
+    switch ($script:Wd.Mode) { 'notify' { $ui.WdNotify.IsChecked = $true } 'fix' { $ui.WdFix.IsChecked = $true } default { $ui.WdOff.IsChecked = $true } }
+    $hit = $false
+    foreach ($rb in @($ui.Wd5, $ui.Wd15, $ui.Wd30, $ui.Wd60)) { if ([int]$rb.Tag -eq $script:Wd.Interval) { $rb.IsChecked = $true; $hit = $true } }
+    if (-not $hit) { $ui.Wd15.IsChecked = $true }
+    $ui.WdDiscord.IsChecked = $script:Wd.Groups -contains 'discord'
+    $ui.WdYoutube.IsChecked = $script:Wd.Groups -contains 'youtube'
+}
+function Set-WdMode([string]$m) {
+    if ($script:Loading) { return }
+    $script:Wd.Mode = $m; Save-WdConfig
+    switch ($m) { 'off' { Write-Log 'Сторож выключен.' } 'notify' { Write-Log "Сторож: уведомлять, раз в $($script:Wd.Interval) мин." } 'fix' { Write-Log "Сторож: чинить сам, раз в $($script:Wd.Interval) мин." } }
+    Reset-WdIncident
+    $script:WdState.Next = (Get-Date).AddSeconds(20)
+}
+$ui.WdOff.Add_Checked({ Set-WdMode 'off' })
+$ui.WdNotify.Add_Checked({ Set-WdMode 'notify' })
+$ui.WdFix.Add_Checked({ Set-WdMode 'fix' })
+foreach ($rb in @($ui.Wd5, $ui.Wd15, $ui.Wd30, $ui.Wd60)) {
+    $rb.Add_Checked({
+        param($sender)
+        if ($script:Loading) { return }
+        $script:Wd.Interval = [int]$sender.Tag; Save-WdConfig
+        $script:WdState.Next = (Get-Date).AddMinutes($script:Wd.Interval)
+    })
+}
+foreach ($cb in @($ui.WdDiscord, $ui.WdYoutube)) {
+    $h = {
+        if ($script:Loading) { return }
+        $g = @()
+        if ($ui.WdDiscord.IsChecked) { $g += 'discord' }
+        if ($ui.WdYoutube.IsChecked) { $g += 'youtube' }
+        if ($g.Count -eq 0) { $script:Loading = $true; $ui.WdDiscord.IsChecked = $true; $script:Loading = $false; $g = @('discord') }
+        $script:Wd.Groups = $g; Save-WdConfig
+    }
+    $cb.Add_Checked($h); $cb.Add_Unchecked($h)
+}
+$ui.BtnWdNow.Add_Click({ Start-WdCheck $true })
+
+$wdTimer = New-Object System.Windows.Threading.DispatcherTimer
+$wdTimer.Interval = [TimeSpan]::FromSeconds(10)
+$wdTimer.Add_Tick({
+    Complete-WdCheck
+    if ($script:Wd.Mode -ne 'off' -and -not $script:WdJob -and (Get-Date) -ge $script:WdState.Next) { Start-WdCheck $false }
+    Update-TrayIcon
+})
+$wdTimer.Start()
+
 # ---------------------------------------------------------------- tray
 $script:TrayIcon = $null
 $script:TrayHinted = $false
@@ -2620,7 +2924,8 @@ $script:AskedVersion = $null
 
 function Exit-App {
     try { if ($script:TrayIcon) { $script:TrayIcon.Visible = $false; $script:TrayIcon.Dispose(); $script:TrayIcon = $null } } catch { }
-    $window.Close()
+    try { $window.Close() } catch { }
+    try { [System.Windows.Application]::Current.Shutdown() } catch { }
 }
 
 function Show-TrayTip([string]$title, [string]$text, [string]$kind = 'Info') {
@@ -2629,6 +2934,7 @@ function Show-TrayTip([string]$title, [string]$text, [string]$kind = 'Info') {
 }
 
 function Show-FromTray {
+    $window.ShowInTaskbar = $true
     $window.Show()
     $window.WindowState = 'Normal'
     $window.Activate() | Out-Null
@@ -2666,11 +2972,39 @@ function Update-TrayMenu {
     $script:TrayIcon.Text = $text
 }
 
+$script:TrayIconOn = $null; $script:TrayIconOff = $null; $script:TrayIconState = $null
+function New-GrayIcon([System.Drawing.Icon]$src) {
+    $bmp = (New-Object System.Drawing.Icon($src, 32, 32)).ToBitmap()
+    $gray = New-Object System.Drawing.Bitmap($bmp.Width, $bmp.Height)
+    $g = [System.Drawing.Graphics]::FromImage($gray)
+    $cm = New-Object System.Drawing.Imaging.ColorMatrix
+    $cm.Matrix00 = 0.3; $cm.Matrix01 = 0.3; $cm.Matrix02 = 0.3
+    $cm.Matrix10 = 0.59; $cm.Matrix11 = 0.59; $cm.Matrix12 = 0.59
+    $cm.Matrix20 = 0.11; $cm.Matrix21 = 0.11; $cm.Matrix22 = 0.11
+    $cm.Matrix33 = 0.75; $cm.Matrix44 = 1
+    $ia = New-Object System.Drawing.Imaging.ImageAttributes
+    $ia.SetColorMatrix($cm)
+    $g.DrawImage($bmp, (New-Object System.Drawing.Rectangle(0, 0, $bmp.Width, $bmp.Height)), 0, 0, $bmp.Width, $bmp.Height, 'Pixel', $ia)
+    $g.Dispose()
+    return [System.Drawing.Icon]::FromHandle($gray.GetHicon())
+}
+function Update-TrayIcon {
+    if (-not $script:TrayIcon -or -not $script:TrayIconOff) { return }
+    $on = Test-BypassActive
+    if ($on -eq $script:TrayIconState) { return }
+    $script:TrayIconState = $on
+    if ($on) { $script:TrayIcon.Icon = $script:TrayIconOn } else { $script:TrayIcon.Icon = $script:TrayIconOff }
+    $t = 'ZarpetP3R — обход ' + $(if ($on) { 'работает' } else { 'выключен' })
+    $script:TrayIcon.Text = $t
+}
+
 try {
     $ni = New-Object System.Windows.Forms.NotifyIcon
     $icoFile = Join-Path $Utils 'zarpet.ico'
-    if (Test-Path -LiteralPath $icoFile) { $ni.Icon = New-Object System.Drawing.Icon((New-Object System.IO.MemoryStream(,[IO.File]::ReadAllBytes($icoFile)))) }
-    else { $ni.Icon = [System.Drawing.SystemIcons]::Application }
+    if (Test-Path -LiteralPath $icoFile) { $script:TrayIconOn = New-Object System.Drawing.Icon((New-Object System.IO.MemoryStream(,[IO.File]::ReadAllBytes($icoFile)))) }
+    else { $script:TrayIconOn = [System.Drawing.SystemIcons]::Application }
+    try { $script:TrayIconOff = New-GrayIcon $script:TrayIconOn } catch { $script:TrayIconOff = $null }
+    $ni.Icon = $script:TrayIconOn
     $ni.Text = 'ZarpetP3R'
     $menu = New-Object System.Windows.Forms.ContextMenuStrip
     $script:TrayState = $menu.Items.Add('Обход')
@@ -2688,6 +3022,8 @@ try {
     })
     $script:TrayStop = $menu.Items.Add('■ Остановить')
     $script:TrayStop.Add_Click({ Stop-Winws; Write-Log 'Обход остановлен из трея.'; Refresh-Status; Show-TrayTip 'ZarpetP3R' 'Обход остановлен' })
+    $miWd = $menu.Items.Add('Проверить, работает ли обход')
+    $miWd.Add_Click({ Start-WdCheck $true; Show-TrayTip 'ZarpetP3R' 'Проверяю сайты...' })
     $miUpd = $menu.Items.Add('Проверить обновления')
     $miUpd.Add_Click({ $script:AskedVersion = $null; Check-Version 'startup' })
     [void]$menu.Items.Add('-')
@@ -2735,7 +3071,10 @@ Refresh-Status -Full
 Write-Log "Готов. Стратегий найдено: $($strategies.Count). Папка: $Root"
 if ($Root -match '[а-яА-ЯёЁ]') { Write-Log 'Внимание: в пути есть кириллица — если обход не работает, перенесите папку в C:\zapret' }
 
-$window.Add_ContentRendered({
+$script:SessionStarted = $false
+function Start-Session {
+    if ($script:SessionStarted) { return }
+    $script:SessionStarted = $true
     Show-Section 'NavLaunch'
     if ($Updated) {
         Show-Toast 'ОБНОВЛЕНО!' "версия $LocalVersion"
@@ -2757,11 +3096,16 @@ $window.Add_ContentRendered({
             if ($ts -ne (Join-Path $Utils 'updater.ps1')) { Register-ZUpdateTask $Root; Update-TaskInfo }
         } catch { }
     }
+    try {
+        $asNow = Get-AutostartScript
+        if ($asNow -and $asNow -ne (Join-Path $Utils 'zapret-gui.ps1')) { Set-Autostart $true }   # folder moved: point the logon task here
+    } catch { }
     if ($Tray -and $script:TrayIcon) {
-        Hide-ToTray
+        Update-TrayIcon
         if ($Updated) { Show-TrayTip 'ZarpetP3R обновлён' "Версия $LocalVersion" }
     }
-})
+}
+$window.Add_ContentRendered({ Start-Session })
 $window.Add_Closed({
     try { if ($script:TrayIcon) { $script:TrayIcon.Visible = $false; $script:TrayIcon.Dispose() } } catch { }
     try { [System.Windows.Application]::Current.Shutdown() } catch { }
@@ -2769,6 +3113,16 @@ $window.Add_Closed({
 # Application.Run instead of ShowDialog: the window can hide to the tray without ending the loop
 $app = New-Object System.Windows.Application
 $app.ShutdownMode = 'OnExplicitShutdown'
-$null = $app.Run($window)
+if ($Tray -and $script:TrayIcon) {
+    # start straight in the tray: the window is created but not shown until asked
+    $window.ShowInTaskbar = $false
+    $boot = New-Object System.Windows.Threading.DispatcherTimer
+    $boot.Interval = [TimeSpan]::FromMilliseconds(300)
+    $boot.Add_Tick({ $boot.Stop(); Start-Session })
+    $boot.Start()
+    $null = $app.Run()
+} else {
+    $null = $app.Run($window)
+}
 
 foreach ($job in @($script:Jobs)) { try { $job.PS.Stop(); $job.PS.Dispose(); $job.RS.Dispose() } catch { } }

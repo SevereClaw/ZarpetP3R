@@ -8,3 +8,4 @@ utils/logs/
 general (CUSTOM*).bat
 service-tmp-*.bat
 utils/test results/
+utils/watchdog.txt
