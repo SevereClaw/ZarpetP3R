@@ -195,8 +195,14 @@ else {
         foreach ($b in $bats) {
             Check "dry-run $($b.Name)" {
                 $copy = New-StrategyRunCopy ([IO.File]::ReadAllText($b.FullName)) 'check' 'ci'
-                $out = & cmd.exe /d /c ('"' + $copy + '" < NUL 2>&1')
-                $code = $LASTEXITCODE
+                # 0xC0000142 / 0xC0000005 at process start are runner hiccups, not the strategy: retry
+                for ($try = 1; $try -le 3; $try++) {
+                    $out = & cmd.exe /d /c ('"' + $copy + '" < NUL 2>&1')
+                    $code = $LASTEXITCODE
+                    if ($code -ne -1073741502 -and $code -ne -1073741819) { break }
+                    Write-Host "        (код $code при запуске — повтор $try)"
+                    Start-Sleep -Seconds 2
+                }
                 Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
                 if ($code -ne 0) {
                     $tail = @($out | Where-Object { $_ -and $_.Trim() } | Select-Object -Last 6) -join ' | '
