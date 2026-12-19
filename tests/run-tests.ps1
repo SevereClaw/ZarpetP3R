@@ -232,7 +232,7 @@ if ($OnWindows) {
             if ($o -eq 'valid') { return 'сертификат github.com принят для example.invalid' }
         }
         Check 'живая проверка curl: страница и замер скорости' {
-            $c = @(Invoke-TargetChecks @([pscustomobject]@{ Name = 'GitHub'; Url = 'https://github.com'; Group = 'test'; Speed = $true }) 8)
+            $c = Invoke-TargetChecks @([pscustomobject]@{ Name = 'GitHub'; Url = 'https://github.com'; Group = 'test'; Speed = $true }) 8   # returns the array itself: no @()
             $tls12 = @($c | Where-Object { $_.Kind -eq 'tls' -and $_.Tls -eq '1.2' })
             if (-not $tls12.Count -or -not $tls12[0].Ok) { return 'TLS 1.2: ' + (($tls12 | ForEach-Object { "exit $($_.Exit), code $($_.Code), $($_.Why)" }) -join '; ') }
             if ($tls12[0].Bytes -le 0) { return 'ничего не скачано' }
