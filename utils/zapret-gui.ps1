@@ -902,6 +902,21 @@ $xaml = @'
                 </WrapPanel>
 
                 <Border Style="{StaticResource P5Label}">
+                  <TextBlock Style="{StaticResource P5LabelText}" Text="VPN"/>
+                </Border>
+                <TextBlock Style="{StaticResource Hint}" Text="Когда включается VPN (WireGuard, OpenVPN, Amnezia, WARP, v2rayN / sing-box в режиме TUN и т.п.) или запускается прокси-ядро из списка ниже, обход встаёт на паузу, чтобы не ломать VPN. Когда VPN выключается, обход запускается снова — так же, как был (службой или вручную). Работает, пока ZarpetP3R запущен; удобнее всего вместе с автозапуском в трее."/>
+                <WrapPanel>
+                  <RadioButton x:Name="VpnPause" GroupName="Vpn" Style="{StaticResource P5Chip}" Content="ПАУЗА ПРИ VPN"/>
+                  <RadioButton x:Name="VpnIgnore" GroupName="Vpn" Style="{StaticResource P5Chip}" Content="НЕ ТРОГАТЬ"/>
+                </WrapPanel>
+                <TextBlock Text="ПРОКСИ-ПРОГРАММЫ (ИМЕНА ПРОЦЕССОВ ЧЕРЕЗ ЗАПЯТУЮ)" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A" Margin="0,6,0,0"/>
+                <DockPanel>
+                  <Button x:Name="BtnVpnSave" DockPanel.Dock="Right" Style="{StaticResource P5BtnRed}" Content="СОХРАНИТЬ" Width="170" Height="40"/>
+                  <TextBox x:Name="VpnProcs" Style="{StaticResource P5Text}" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock x:Name="VpnInfo" Style="{StaticResource Hint}" Text="VPN: проверяю..."/>
+
+                <Border Style="{StaticResource P5Label}">
                   <TextBlock Style="{StaticResource P5LabelText}" Text="СТОРОЖ"/>
                 </Border>
                 <TextBlock Style="{StaticResource Hint}" Text="Пока обход включён, сторож раз в N минут проверяет сайты. Если они перестали открываться, а интернет есть (провайдер сменил блокировку) — уведомит. ЧИНИТЬ САМ — запустит подбор по всем стратегиям и поставит лучшую, если она работает лучше текущей."/>
@@ -1471,6 +1486,9 @@ function Refresh-Status([switch]$Full) {
         $name = Get-ManualStrategy
         if (-not $name) { $name = '?' }
         $ui.StatusText.Text = "АКТИВЕН  ·  РУЧНОЙ ЗАПУСК  ·  $name"
+    } elseif ($script:VpnPausedCtx) {
+        $ui.StatusDot.Fill = $BrushRed
+        $ui.StatusText.Text = 'ПАУЗА  ·  ВКЛЮЧЁН VPN'
     } else {
         $ui.StatusDot.Fill = $BrushRed
         $ui.StatusText.Text = 'ОБХОД ВЫКЛЮЧЕН'
@@ -1613,6 +1631,7 @@ function Load-Settings {
         if ($null -ne $as) { $ui.AsOn.IsChecked = $true } else { $ui.AsOff.IsChecked = $true }
         Load-WdPanel
         Load-SndPanel
+        Load-VpnPanel
 
         $script:Fakes = Get-Fakes
         $names = @($script:Fakes | ForEach-Object { $_.Name })
@@ -3242,11 +3261,171 @@ $ui.BtnWdNow.Add_Click({ Start-WdCheck $true })
 $wdTimer = New-Object System.Windows.Threading.DispatcherTimer
 $wdTimer.Interval = [TimeSpan]::FromSeconds(10)
 $wdTimer.Add_Tick({
+    Complete-VpnDetect
+    if (-not $script:VpnJob) { Start-VpnDetect }
     Complete-WdCheck
     if ($script:Wd.Mode -ne 'off' -and -not $script:WdJob -and (Get-Date) -ge $script:WdState.Next) { Start-WdCheck $false }
     Update-TrayIcon
 })
 $wdTimer.Start()
+
+# ---------------------------------------------------------------- VPN: pause the bypass while a VPN is on
+$VpnFile      = Join-Path $Utils 'vpn.txt'
+$VpnPauseFile = Join-Path $Utils 'vpn_paused.txt'
+$VpnDefaultProcs = @('xray', 'v2ray', 'sing-box', 'mihomo', 'clash-meta', 'clash', 'hysteria', 'hysteria2', 'tuic-client', 'nekobox_core', 'naive')
+# virtual adapters that hold a default route but are not VPNs
+$VpnIgnoreRx = '(?i)Hyper-V|vEthernet|VirtualBox|VMware|Loopback|Npcap|PPPoE|Bluetooth|Docker|WSL'
+
+function Get-VpnConfig {
+    $c = @{ Mode = 'pause'; Procs = @($VpnDefaultProcs) }
+    if (Test-Path -LiteralPath $VpnFile) {
+        foreach ($line in [IO.File]::ReadAllLines($VpnFile)) {
+            if ($line -match '^\s*mode\s*=\s*(pause|ignore)\s*$') { $c.Mode = $Matches[1] }
+            elseif ($line -match '^\s*procs\s*=\s*(.*)$') { $c.Procs = @(ConvertTo-ProcList $Matches[1]) }
+        }
+    }
+    return $c
+}
+function ConvertTo-ProcList([string]$text) {
+    @($text.Split(',;'.ToCharArray()) | ForEach-Object { ($_.Trim() -replace '(?i)\.exe$', '') } |
+        Where-Object { $_ -match '^[A-Za-z0-9_.+-]{1,64}$' } | Select-Object -Unique)
+}
+function Save-VpnConfig {
+    [IO.File]::WriteAllText($VpnFile, "mode=$($script:Vpn.Mode)`r`nprocs=$($script:Vpn.Procs -join ',')`r`n", [Text.Encoding]::ASCII)
+}
+$script:Vpn = Get-VpnConfig
+$script:VpnActive = $null        # $null until the first detection
+$script:VpnNames = @()
+$script:VpnJob = $null
+$script:VpnPausedCtx = $null     # 'service' or 'manual=<strategy>' while we keep the bypass paused
+if (Test-Path -LiteralPath $VpnPauseFile) { try { $script:VpnPausedCtx = ([IO.File]::ReadAllText($VpnPauseFile)).Trim() } catch { } }
+
+function Start-VpnDetect {
+    if ($script:VpnJob) { return }
+    $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
+    $rs.SessionStateProxy.SetVariable('Procs', @($script:Vpn.Procs))
+    $rs.SessionStateProxy.SetVariable('IgnoreRx', $VpnIgnoreRx)
+    $ps = [powershell]::Create(); $ps.Runspace = $rs
+    $null = $ps.AddScript({
+        $hits = @()
+        try {
+            $routes = @(Get-NetRoute -AddressFamily IPv4 -ErrorAction Stop |
+                Where-Object { $_.DestinationPrefix -in @('0.0.0.0/0', '0.0.0.0/1', '128.0.0.0/1') })
+            $idx = @($routes | ForEach-Object { $_.InterfaceIndex } | Sort-Object -Unique)
+            foreach ($a in @(Get-NetAdapter -IncludeHidden -ErrorAction Stop)) {
+                if ($a.Status -ne 'Up' -or $idx -notcontains $a.ifIndex) { continue }
+                if ($a.HardwareInterface) { continue }                       # the real network card
+                if (("$($a.Name) $($a.InterfaceDescription)") -match $IgnoreRx) { continue }
+                $hits += [string]$a.Name
+            }
+        } catch { }
+        foreach ($p in $Procs) {
+            if ($p -and (Get-Process -Name $p -ErrorAction SilentlyContinue)) { $hits += "$p.exe" }
+        }
+        , @($hits)
+    })
+    $script:VpnJob = [pscustomobject]@{ PS = $ps; RS = $rs; H = $ps.BeginInvoke() }
+}
+
+function Complete-VpnDetect {
+    $j = $script:VpnJob
+    if (-not $j -or -not $j.H.IsCompleted) { return }
+    $script:VpnJob = $null
+    $hits = @()
+    try { $hits = @($j.PS.EndInvoke($j.H) | ForEach-Object { $_ }) } catch { }
+    try { $j.PS.Dispose(); $j.RS.Close(); $j.RS.Dispose() } catch { }
+    $active = $hits.Count -gt 0
+    $was = $script:VpnActive
+    $script:VpnActive = $active
+    $script:VpnNames = $hits
+    if ($active) { $ui.VpnInfo.Text = 'Сейчас: VPN включён — ' + ($hits -join ', ') + $(if ($script:VpnPausedCtx) { '. Обход на паузе.' } else { '.' }) }
+    else { $ui.VpnInfo.Text = 'Сейчас: VPN не обнаружен.' }
+
+    if ($active -and $was -ne $true -and $script:Vpn.Mode -eq 'pause') { Suspend-ForVpn ($hits -join ', ') }
+    elseif (-not $active -and $script:VpnPausedCtx) { Resume-AfterVpn }
+}
+
+function Suspend-ForVpn([string]$what) {
+    if ($script:VpnPausedCtx) {
+        # already paused (e.g. after a reboot the service came back on its own): keep it stopped
+        if ($script:VpnPausedCtx -eq 'service' -and (Get-SvcState 'zapret') -eq 'Running') {
+            try { Stop-Service -Name zapret -Force -ErrorAction Stop } catch { }
+            Stop-Winws
+            Write-Log "VPN включён ($what) — служба снова на паузе."
+            Refresh-Status; Update-TrayIcon
+        }
+        return
+    }
+    if ($script:Jobs.Count -gt 0 -or $script:TuneSync) { $script:VpnActive = $null; return }   # retry after the current task
+    $ctx = $null
+    if ((Get-SvcState 'zapret') -eq 'Running') {
+        $ctx = 'service'
+        try { Stop-Service -Name zapret -Force -ErrorAction Stop } catch { Write-Log ('Не удалось остановить службу: ' + $_.Exception.Message) }
+        Stop-Winws
+    } elseif (@(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -gt 0) {
+        $m = Get-ManualStrategy
+        if (-not $m -and (Test-Path -LiteralPath $GuiLastFile)) { $m = ([IO.File]::ReadAllText($GuiLastFile)).Trim() }
+        $ctx = 'manual=' + $m
+        Stop-Winws
+    }
+    if (-not $ctx) { return }
+    $script:VpnPausedCtx = $ctx
+    try { [IO.File]::WriteAllText($VpnPauseFile, $ctx, [Text.Encoding]::UTF8) } catch { }
+    Write-Log "VPN включён ($what) — обход на паузе."
+    Show-TrayTip 'VPN включён' 'Обход zapret на паузе, чтобы не мешать VPN.'
+    Show-Toast 'ПАУЗА' 'включён VPN'
+    Refresh-Status
+    Update-TrayIcon
+}
+
+function Resume-AfterVpn {
+    $ctx = $script:VpnPausedCtx
+    $script:VpnPausedCtx = $null
+    Remove-Item -LiteralPath $VpnPauseFile -Force -ErrorAction SilentlyContinue
+    if (-not $ctx) { return }
+    if (Test-BypassActive) { Refresh-Status; return }   # the user already started it
+    if ($ctx -eq 'service') {
+        if (Get-SvcState 'zapret') {
+            try { Start-Service -Name zapret -ErrorAction Stop; Write-Log 'VPN выключен — служба zapret снова запущена.' }
+            catch { Write-Log ('Не удалось запустить службу: ' + $_.Exception.Message) }
+        }
+    } elseif ($ctx -like 'manual=*') {
+        $name = $ctx.Substring(7)
+        if ($name -and (Test-Path -LiteralPath (Join-Path $Root ($name + '.bat')))) {
+            Write-Log "VPN выключен — снова запускаю $name."
+            Start-Strategy $name
+        }
+    }
+    Show-TrayTip 'VPN выключен' 'Обход zapret снова работает.'
+    Show-Toast 'СНОВА В ДЕЛЕ!' 'VPN выключен'
+    Refresh-Status
+    Update-TrayIcon
+}
+
+function Load-VpnPanel {
+    if ($script:Vpn.Mode -eq 'ignore') { $ui.VpnIgnore.IsChecked = $true } else { $ui.VpnPause.IsChecked = $true }
+    $ui.VpnProcs.Text = $script:Vpn.Procs -join ', '
+}
+$ui.VpnPause.Add_Checked({
+    if ($script:Loading) { return }
+    $script:Vpn.Mode = 'pause'; Save-VpnConfig
+    Write-Log 'VPN: обход будет вставать на паузу.'
+    $script:VpnActive = $null   # re-evaluate on the next detection
+})
+$ui.VpnIgnore.Add_Checked({
+    if ($script:Loading) { return }
+    $script:Vpn.Mode = 'ignore'; Save-VpnConfig
+    Write-Log 'VPN: обход больше не трогаю.'
+    if ($script:VpnPausedCtx) { Resume-AfterVpn }
+})
+$ui.BtnVpnSave.Add_Click({
+    $list = @(ConvertTo-ProcList $ui.VpnProcs.Text)
+    $script:Vpn.Procs = $list; Save-VpnConfig
+    $ui.VpnProcs.Text = $list -join ', '
+    Write-Log ('VPN: прокси-программы — ' + $(if ($list.Count) { $list -join ', ' } else { 'нет' }))
+    Show-Toast 'СОХРАНЕНО' "$($list.Count) программ"
+    $script:VpnActive = $null
+})
 
 # ---------------------------------------------------------------- tray
 $script:TrayIcon = $null
@@ -3294,6 +3473,7 @@ function Update-TrayMenu {
     $running = @(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -gt 0
     $svc = Get-SvcState 'zapret'
     $state = 'выключен'
+    if ($script:VpnPausedCtx) { $state = 'на паузе (VPN)' }
     if ($svc -eq 'Running') { $state = 'служба: ' + (Get-InstalledStrategy) } elseif ($running) { $state = 'вручную: ' + (Get-ManualStrategy) }
     $script:TrayState.Text = 'Обход ' + $state
     $script:TrayRun.Text = '▶ Запустить: ' + $(if ($last) { $last } else { '—' })
@@ -3323,10 +3503,11 @@ function New-GrayIcon([System.Drawing.Icon]$src) {
 function Update-TrayIcon {
     if (-not $script:TrayIcon -or -not $script:TrayIconOff) { return }
     $on = Test-BypassActive
-    if ($on -eq $script:TrayIconState) { return }
-    $script:TrayIconState = $on
+    $key = "$on|$([bool]$script:VpnPausedCtx)"
+    if ($key -eq $script:TrayIconState) { return }
+    $script:TrayIconState = $key
     if ($on) { $script:TrayIcon.Icon = $script:TrayIconOn } else { $script:TrayIcon.Icon = $script:TrayIconOff }
-    $t = 'ZarpetP3R — обход ' + $(if ($on) { 'работает' } else { 'выключен' })
+    $t = 'ZarpetP3R — обход ' + $(if ($on) { 'работает' } elseif ($script:VpnPausedCtx) { 'на паузе (VPN)' } else { 'выключен' })
     $script:TrayIcon.Text = $t
 }
 
@@ -3462,6 +3643,15 @@ if ($SelfTest) {
     }
     $steps['меню трея'] = { Update-TrayMenu; Update-TrayIcon }
     $steps['сторож: настройки'] = { Load-WdPanel; $null = Get-WdConfig }
+    $steps['VPN: настройки'] = { Load-VpnPanel; $null = Get-VpnConfig; $null = ConvertTo-ProcList 'xray.exe, sing-box;bad name,mihomo' }
+    $steps['VPN: определение'] = {
+        Start-VpnDetect
+        $t0 = Get-Date
+        while (-not $script:VpnJob.H.IsCompleted -and ((Get-Date) - $t0).TotalSeconds -lt 30) { Start-Sleep -Milliseconds 200 }
+        $script:Vpn.Mode = 'ignore'   # never touch services on the CI machine
+        Complete-VpnDetect
+        Write-Output ('      ' + $ui.VpnInfo.Text)
+    }
     $failed = 0
     foreach ($k in $steps.Keys) {
         $before = $Error.Count

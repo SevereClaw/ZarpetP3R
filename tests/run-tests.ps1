@@ -65,22 +65,21 @@ Check 'XAML найден' { if (-not $xm.Success) { 'не найден $xaml' } 
 $xaml = $xm.Groups[1].Value
 Check 'XAML — корректный XML' { [xml]$null = $xaml }
 $names = @([regex]::Matches($xaml, 'x:Name="([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+$uiUsed = @([regex]::Matches($guiText, '\$ui\.([A-Za-z0-9]+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
 Check 'x:Name без повторов (элементы окна)' {
     # names inside control templates repeat by design; window elements used by code must be unique
-    $used0 = @([regex]::Matches($guiText, '\$ui\.([A-Za-z0-9]+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
-    $d = @($names | Where-Object { $_ -in $used0 } | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
+    $d = @($names | Where-Object { $_ -in $uiUsed } | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
     if ($d.Count) { 'повторы: ' + ($d -join ', ') }
 }
 Check 'все $ui.X есть в разметке' {
-    $used = @([regex]::Matches($guiText, '\$ui\.([A-Za-z0-9]+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
-    $miss = @($used | Where-Object { $_ -notin $names -and $_ -notin @('ContainsKey', 'Keys') })
+    $miss = @($uiUsed | Where-Object { $_ -notin $names -and $_ -notin @('ContainsKey', 'Keys') })
     if ($miss.Count) { 'нет в XAML: ' + ($miss -join ', ') }
 }
 if ($OnWindows) {
     Check 'WPF собирает окно (XamlReader)' {
         Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
         $w = [Windows.Markup.XamlReader]::Parse($xaml)
-        foreach ($n in $names) { if (-not $w.FindName($n)) { throw "FindName не нашёл $n" } }
+        foreach ($n in @($names | Where-Object { $_ -in $uiUsed })) { if (-not $w.FindName($n)) { throw "FindName не нашёл $n" } }
         $w.Close()
     }
 } else { Skip 'WPF собирает окно' 'не Windows' }

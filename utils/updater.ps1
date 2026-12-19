@@ -296,6 +296,13 @@ try {
         $svc = Get-Service -Name zapret -ErrorAction SilentlyContinue
         if ($svc) { Write-ULog "Служба zapret переустановлена: $pick ($($svc.Status))" }
         else { Write-ULog ("Служба не установилась: " + ($r.Out.Trim() -replace "`r?`n", ' | ')) }
+        # the GUI paused the bypass because a VPN is on: keep it paused
+        $vpnPause = Join-Path $ZUpdRoot 'utils\vpn_paused.txt'
+        if ($svc -and (Test-Path -LiteralPath $vpnPause) -and ([IO.File]::ReadAllText($vpnPause)).Trim() -eq 'service') {
+            $null = Invoke-ZCmd 'net stop zapret' $ZUpdRoot
+            $null = Invoke-ZCmd 'taskkill /IM winws2.exe /F' $ZUpdRoot
+            Write-ULog 'Включён VPN — служба оставлена на паузе'
+        }
     }
     if ($res -and $res.Ok) { Write-ULog "Готово: $(Get-ZLocalVersion)" }
 } catch {
