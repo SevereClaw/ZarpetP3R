@@ -12,3 +12,5 @@ utils/watchdog.txt
 utils/sound.txt
 utils/vpn.txt
 utils/vpn_paused.txt
+utils/networks.json
+utils/netauto.txt

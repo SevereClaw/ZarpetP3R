@@ -643,6 +643,18 @@ $xaml = @'
                 <RowDefinition Height="*"/>
               </Grid.RowDefinitions>
               <StackPanel Grid.Row="0">
+                <Grid Margin="0,0,12,10">
+                  <Rectangle Fill="#140B0B0B"/>
+                  <Rectangle Width="6" HorizontalAlignment="Left" Fill="#E1121A"/>
+                  <DockPanel Margin="18,8,10,8">
+                    <CheckBox x:Name="NetAutoSwitch" DockPanel.Dock="Right" Style="{StaticResource P5Check}" Content="АВТОСМЕНА" VerticalAlignment="Center" Margin="10,0,0,0"
+                              ToolTip="Когда компьютер попадает в сеть, для которой уже есть подобранная стратегия, переключаться на неё самому"/>
+                    <StackPanel>
+                      <TextBlock Text="СЕТЬ И ПРОВАЙДЕР" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A"/>
+                      <TextBlock x:Name="NetInfo" Text="Определяю сеть…" FontSize="13" Foreground="#0B0B0B" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                    </StackPanel>
+                  </DockPanel>
+                </Grid>
                 <TextBlock Text="ЧТО ПОДБИРАЕМ" FontFamily="Arial Black" FontSize="11" Foreground="#E1121A"/>
                 <DockPanel LastChildFill="True">
                   <RadioButton x:Name="TuneModeAll" GroupName="TuneMode" Style="{StaticResource P5Chip}" Content="ВСЕ СТРАТЕГИИ" IsChecked="True"/>
@@ -665,7 +677,9 @@ $xaml = @'
                 <StackPanel x:Name="TuneRows" Margin="0,0,12,0"/>
               </ScrollViewer>
               <StackPanel Grid.Column="1" Grid.RowSpan="4" Margin="18,0,0,0">
-                <Button x:Name="BtnTuneStart" Style="{StaticResource P5BtnRed}" Content="▶ НАЧАТЬ" Height="42"/>
+                <Button x:Name="BtnNetSetup" Style="{StaticResource P5BtnRed}" Content="◆ АВТОНАСТРОЙКА" Height="42"
+                        ToolTip="Определить роутер и провайдера, проверить, что блокируется, подобрать стратегию и запомнить её для этой сети"/>
+                <Button x:Name="BtnTuneStart" Style="{StaticResource P5Btn}" Content="▶ ПОДБОР" Height="38" FontSize="17"/>
                 <Button x:Name="BtnTuneStop" Style="{StaticResource P5Btn}" Content="■ СТОП" Height="38" FontSize="17" IsEnabled="False"/>
                 <Button x:Name="BtnTuneRun" Style="{StaticResource P5Btn}" Content="ЗАПУСТИТЬ ЛУЧШУЮ" Height="38" FontSize="16" IsEnabled="False"/>
                 <Button x:Name="BtnTuneInstall" Style="{StaticResource P5Btn}" Content="★ ЛУЧШУЮ В СЛУЖБУ" Height="38" FontSize="16" IsEnabled="False"/>
@@ -2394,7 +2408,7 @@ function Load-TuneTargets {
 
 # $AutoGroups: started by the watchdog — test all strategies on these groups and
 # apply the best one when it beats $AutoCurrentOk (checks passed by the current one)
-function Start-Tune([string[]]$AutoGroups = $null, [int]$AutoCurrentOk = -1) {
+function Start-Tune([string[]]$AutoGroups = $null, [int]$AutoCurrentOk = -1, $Setup = $null) {
     if ($script:Jobs.Count -gt 0) { Write-Log 'Подождите, предыдущее действие ещё выполняется.'; return }
     $auto = [bool]$AutoGroups
     if ($auto) { $groups = @($AutoGroups) }
@@ -2405,7 +2419,7 @@ function Start-Tune([string[]]$AutoGroups = $null, [int]$AutoCurrentOk = -1) {
         $mode = 'params'; $base = [string]$ui.TuneBase.SelectedItem
         if (-not $base) { Show-Toast 'СТОП!' 'выберите базовую стратегию' $true; return }
     }
-    $ctx = @{ Manual = ''; Mode = $mode; Base = $base; Auto = $auto; CurrentOk = $AutoCurrentOk; Service = '' }
+    $ctx = @{ Manual = ''; Mode = $mode; Base = $base; Auto = $auto; CurrentOk = $AutoCurrentOk; Service = ''; Setup = $Setup }
     if ((Get-SvcState 'zapret') -eq 'Running') { $ctx.Service = Get-InstalledStrategy }
     if ((Get-SvcState 'zapret') -ne 'Running' -and @(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -gt 0) { $ctx.Manual = Get-ManualStrategy }
 
@@ -2419,6 +2433,7 @@ function Start-Tune([string[]]$AutoGroups = $null, [int]$AutoCurrentOk = -1) {
         Invoke-AutoTune -Mode $Mode -BaseName $BaseName -Groups $Groups -Timeout 5 -Sync $Sync
     }
     $label = 'Автоподбор: все стратегии'
+    if ($Setup) { $label = 'Автонастройка: подбор стратегии для этой сети' }
     if ($mode -eq 'params') { $label = "Автоподбор параметров: $base" }
     Start-Async $label $work @{ AutoTunePath = $AutoTunePath; Mode = $mode; BaseName = $base; Groups = $groups; Sync = $sync } {
         param($res, $errs, $ctx)
@@ -2445,7 +2460,8 @@ function Start-Tune([string[]]$AutoGroups = $null, [int]$AutoCurrentOk = -1) {
             $ui.TuneStatus.Text = 'Ни один вариант не запустился. Откройте ДИАГНОСТИКУ.'
             Show-Toast 'ПРОВАЛ!' 'ничего не запустилось' $true
         }
-        if ($ctx.Auto) { if (Complete-WdFix $res $ctx) { Update-Busy; return } }
+        if ($ctx.Setup) { Complete-NetSetup $res $ctx; if ($res.Sorted -and @($res.Sorted).Count -gt 0) { $script:ShowResultsFor = $res } }
+        elseif ($ctx.Auto) { if (Complete-WdFix $res $ctx) { Update-Busy; return } }
         elseif ($res.Sorted -and @($res.Sorted).Count -gt 0) { $script:ShowResultsFor = $res }
         if ($ctx.Manual -and @(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $Root ($ctx.Manual + '.bat')))) {
             Write-Log "Возвращаю ручной запуск: $($ctx.Manual)"
@@ -3357,7 +3373,7 @@ function Start-VpnDetect {
     $rs.SessionStateProxy.SetVariable('Procs', @($script:Vpn.Procs))
     $rs.SessionStateProxy.SetVariable('IgnoreRx', $VpnIgnoreRx)
     $ps = [powershell]::Create(); $ps.Runspace = $rs
-    $null = $ps.AddScript({
+    $null = $ps.AddScript($NetIdCode + "`n" + {
         $hits = @()
         try {
             $routes = @(Get-NetRoute -AddressFamily IPv4 -ErrorAction Stop |
@@ -3373,8 +3389,8 @@ function Start-VpnDetect {
         foreach ($p in $Procs) {
             if ($p -and (Get-Process -Name $p -ErrorAction SilentlyContinue)) { $hits += "$p.exe" }
         }
-        , @($hits)
-    })
+        [pscustomobject]@{ Hits = @($hits); Net = (Get-NetIdentity) }
+    }.ToString())
     $script:VpnJob = [pscustomobject]@{ PS = $ps; RS = $rs; H = $ps.BeginInvoke() }
 }
 
@@ -3382,8 +3398,11 @@ function Complete-VpnDetect {
     $j = $script:VpnJob
     if (-not $j -or -not $j.H.IsCompleted) { return }
     $script:VpnJob = $null
-    $hits = @()
-    try { $hits = @($j.PS.EndInvoke($j.H) | ForEach-Object { $_ }) } catch { }
+    $hits = @(); $net = $null
+    try {
+        $o = @($j.PS.EndInvoke($j.H))[0]
+        if ($o) { $hits = @($o.Hits | Where-Object { $_ }); $net = $o.Net }
+    } catch { }
     try { $j.PS.Dispose(); $j.RS.Close(); $j.RS.Dispose() } catch { }
     $active = $hits.Count -gt 0
     $was = $script:VpnActive
@@ -3394,6 +3413,7 @@ function Complete-VpnDetect {
 
     if ($active -and $was -ne $true -and $script:Vpn.Mode -eq 'pause') { Suspend-ForVpn ($hits -join ', ') }
     elseif (-not $active -and $script:VpnPausedCtx) { Resume-AfterVpn }
+    Update-Network $net
 }
 
 function Suspend-ForVpn([string]$what) {
@@ -3477,6 +3497,258 @@ $ui.BtnVpnSave.Add_Click({
     Show-Toast 'СОХРАНЕНО' "$($list.Count) программ"
     $script:VpnActive = $null
 })
+
+# ---------------------------------------------------------------- network & ISP: auto setup, per-network strategy
+# Identity of the network we are on: the router (gateway MAC) behind the real network card.
+$NetIdCode = @'
+function Get-NetIdentity {
+    try {
+        $best = $null
+        foreach ($rt in @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -AddressFamily IPv4 -ErrorAction Stop)) {
+            $gw = [string]$rt.NextHop
+            if (-not $gw -or $gw -eq '0.0.0.0') { continue }
+            $a = Get-NetAdapter -InterfaceIndex $rt.ifIndex -ErrorAction SilentlyContinue
+            if (-not $a -or $a.Status -ne 'Up' -or -not $a.HardwareInterface) { continue }
+            $ipi = Get-NetIPInterface -InterfaceIndex $rt.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue
+            $m = [int]$rt.RouteMetric; if ($ipi) { $m += [int]$ipi.InterfaceMetric }
+            if (-not $best -or $m -lt $best.M) { $best = @{ M = $m; Gw = $gw; If = [int]$rt.ifIndex; A = $a; Mtu = $(if ($ipi) { [int]$ipi.NlMtu } else { 0 }) } }
+        }
+        if (-not $best) { return $null }
+        $mac = ''
+        $nb = @(Get-NetNeighbor -IPAddress $best.Gw -ErrorAction SilentlyContinue)[0]
+        if ($nb -and $nb.LinkLayerAddress -and $nb.LinkLayerAddress -notmatch '^(00-){5}00$|^(FF-){5}FF$') { $mac = ([string]$nb.LinkLayerAddress).ToUpper() }
+        $name = ''
+        $pr = @(Get-NetConnectionProfile -InterfaceIndex $best.If -ErrorAction SilentlyContinue)[0]
+        if ($pr) { $name = [string]$pr.Name }
+        $desc = "$($best.A.PhysicalMediaType) $($best.A.InterfaceDescription)"
+        $type = 'Ethernet'
+        if ($desc -match '(?i)802\.11|wireless|wi-?fi|wlan') { $type = 'Wi-Fi' }
+        elseif ($desc -match '(?i)rndis|remote ndis|mobile|wwan|modem') { $type = 'модем' }
+        $key = if ($mac) { 'mac:' + $mac } else { 'gw:' + $best.Gw + '|' + $name }
+        [pscustomobject]@{ Key = $key; Gateway = $best.Gw; Mac = $mac; Name = $name; Type = $type; Mtu = $best.Mtu; IfIndex = $best.If }
+    } catch { $null }
+}
+'@
+
+# Full probe for the setup: provider, router model, DNS tampering, IPv6
+$NetProbeWork = {
+    $out = [ordered]@{ Net = (Get-NetIdentity); Ip = ''; Asn = ''; Isp = ''; City = ''; Router = ''; Dns = @(); DnsBad = @(); DnsServers = @(); Ipv6 = $false; Notes = @() }
+    # provider: public IP -> AS number and name
+    foreach ($u in @('https://ipinfo.io/json', 'https://ifconfig.co/json')) {
+        try {
+            $j = Invoke-RestMethod -Uri $u -TimeoutSec 7 -UseBasicParsing -Headers @{ Accept = 'application/json' } -ErrorAction Stop
+            if ($j.org) {
+                $out.Ip = [string]$j.ip; $out.City = [string]$j.city
+                if ([string]$j.org -match '^(AS\d+)\s+(.*)$') { $out.Asn = $Matches[1]; $out.Isp = $Matches[2] } else { $out.Isp = [string]$j.org }
+            } elseif ($j.asn) {
+                $out.Ip = [string]$j.ip; $out.City = [string]$j.city; $out.Asn = [string]$j.asn; $out.Isp = [string]$j.asn_org
+            }
+            if ($out.Isp) { break }
+        } catch { }
+    }
+    if (-not $out.Isp) { $out.Notes += 'Провайдера определить не удалось (сервисы ipinfo.io и ifconfig.co не ответили).' }
+    # router: the title of its web page usually names the model
+    if ($out.Net) {
+        try {
+            $rq = [Net.HttpWebRequest]::Create('http://' + $out.Net.Gateway + '/')
+            $rq.Timeout = 3000; $rq.ReadWriteTimeout = 3000; $rq.Proxy = $null; $rq.AllowAutoRedirect = $true; $rq.UserAgent = 'Mozilla/5.0'
+            $resp = $null
+            try { $resp = $rq.GetResponse() } catch [Net.WebException] { $resp = $_.Exception.Response }
+            if ($resp) {
+                $server = [string]$resp.Headers['Server']
+                $sr = New-Object IO.StreamReader($resp.GetResponseStream())
+                $buf = New-Object char[] 65536; $n = $sr.Read($buf, 0, $buf.Length); $html = New-Object string($buf, 0, [Math]::Max(0, $n))
+                $sr.Close(); $resp.Close()
+                $t = ''
+                if ($html -match '(?is)<title[^>]*>(.*?)</title>') { $t = $Matches[1] }
+                $t = ([regex]::Replace($t, '<[^>]+>|&[a-z#0-9]+;', ' ') -replace '\s+', ' ').Trim()
+                if (-not $t -and $server) { $t = $server }
+                if ($t.Length -gt 60) { $t = $t.Substring(0, 60) }
+                $out.Router = $t
+            }
+        } catch { }
+        try { $out.DnsServers = @((Get-DnsClientServerAddress -InterfaceIndex $out.Net.IfIndex -AddressFamily IPv4 -ErrorAction Stop).ServerAddresses) } catch { }
+    }
+    $out.Ipv6 = [bool](@(Get-NetRoute -DestinationPrefix '::/0' -ErrorAction SilentlyContinue | Where-Object { $_.NextHop -and $_.NextHop -ne '::' }).Count)
+    # DNS: what the system resolver says vs DNS-over-HTTPS
+    $bogon = '^(0\.|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)'
+    foreach ($d in @('discord.com', 'www.youtube.com', 'www.instagram.com')) {
+        $sys = @(); $doh = @()
+        try { $sys = @([Net.Dns]::GetHostAddresses($d) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | ForEach-Object { $_.IPAddressToString }) } catch { }
+        foreach ($u in @("https://1.1.1.1/dns-query?name=$d&type=A", "https://dns.google/resolve?name=$d&type=A")) {
+            try {
+                $j = Invoke-RestMethod -Uri $u -TimeoutSec 5 -UseBasicParsing -Headers @{ Accept = 'application/dns-json' } -ErrorAction Stop
+                $doh = @($j.Answer | Where-Object { $_.type -eq 1 } | ForEach-Object { [string]$_.data })
+                if ($doh.Count) { break }
+            } catch { }
+        }
+        $state = 'ok'
+        if ($sys.Count -eq 0) { $state = 'нет ответа' }
+        elseif (@($sys | Where-Object { $_ -match $bogon }).Count -eq $sys.Count) { $state = 'подменён (' + $sys[0] + ')' }
+        $out.Dns += [pscustomobject]@{ Domain = $d; State = $state; Doh = ($doh.Count -gt 0) }
+        if ($state -ne 'ok' -and $doh.Count) { $out.DnsBad += $d }
+    }
+    [pscustomobject]$out
+}
+
+$NetFile     = Join-Path $Utils 'networks.json'
+$NetAutoFile = Join-Path $Utils 'netauto.txt'
+$script:Net = $null            # identity of the current network
+$script:NetKey = $null
+$script:NetPending = $null     # strategy to apply once the current task finishes
+$script:NetSwitch = -not ((Test-Path -LiteralPath $NetAutoFile) -and ([IO.File]::ReadAllText($NetAutoFile)).Trim() -eq 'off')
+
+function Get-NetProfiles {
+    if (-not (Test-Path -LiteralPath $NetFile)) { return ,@() }
+    try { return ,@([IO.File]::ReadAllText($NetFile, [Text.Encoding]::UTF8) | ConvertFrom-Json | ForEach-Object { $_ }) } catch { return ,@() }
+}
+function Save-NetProfiles($list) {
+    $json = ConvertTo-Json -InputObject @($list) -Depth 4
+    [IO.File]::WriteAllText($NetFile, $json, (New-Object Text.UTF8Encoding($false)))
+}
+function Find-NetProfile([string]$key) {
+    if (-not $key) { return $null }
+    @(Get-NetProfiles | Where-Object { $_.Key -eq $key })[0]
+}
+
+function Format-NetName($n) {
+    if (-not $n) { return 'не определена' }
+    $t = $n.Type
+    if ($n.Name) { $t += ' «' + $n.Name + '»' }
+    return $t + ' · роутер ' + $n.Gateway
+}
+
+function Update-NetCard {
+    $n = $script:Net
+    $lines = @()
+    if (-not $n) { $ui.NetInfo.Text = 'Сеть ещё не определена (или нет подключения).'; return }
+    $p = Find-NetProfile $n.Key
+    $r = Format-NetName $n
+    if ($p -and $p.Router) { $r += ' (' + $p.Router + ')' }
+    $lines += $r
+    if ($p) {
+        if ($p.Isp) { $lines += 'Провайдер: ' + ((@($p.Asn, $p.Isp) | Where-Object { $_ }) -join ' ') }
+        $lines += "Стратегия для этой сети: $($p.Strategy) — $($p.Rank), $($p.Ok)/$($p.Total), подобрана $($p.Date)"
+    } else {
+        $lines += 'Для этой сети стратегия ещё не подобрана — нажмите «◆ АВТОНАСТРОЙКА».'
+    }
+    $ui.NetInfo.Text = $lines -join "`n"
+}
+
+# called from the 10-second detector with the network we are on now
+function Update-Network($net) {
+    $key = $null; if ($net) { $key = [string]$net.Key }
+    if ($key -eq $script:NetKey) {
+        if ($script:NetPending -and $script:Jobs.Count -eq 0 -and -not $script:TuneSync) { $p = $script:NetPending; $script:NetPending = $null; Apply-NetStrategy $p.Strategy $p.Why }
+        return
+    }
+    $first = ($null -eq $script:NetKey) -and -not $script:NetSeen
+    $script:NetSeen = $true
+    $script:NetKey = $key; $script:Net = $net; $script:NetPending = $null
+    Update-NetCard
+    if (-not $net) { return }
+    $p = Find-NetProfile $key
+    if (-not $first) { Write-Log ('Сеть: ' + (Format-NetName $net) + $(if ($p) { " — знакомая, стратегия $($p.Strategy)" } else { ' — новая' })) }
+    if ($p) { Apply-NetStrategy $p.Strategy ('сеть ' + $(if ($net.Name) { '«' + $net.Name + '»' } else { $net.Gateway })) }
+    elseif (-not $first) {
+        Show-TrayTip 'Новая сеть' ((Format-NetName $net) + '. ПОДБОР → АВТОНАСТРОЙКА подберёт стратегию под неё.')
+    }
+}
+
+# switch the running bypass to the strategy remembered for this network
+function Apply-NetStrategy([string]$name, [string]$why) {
+    if (-not $script:NetSwitch -or -not $name) { return }
+    if ($script:VpnPausedCtx) { return }
+    if ($script:Jobs.Count -gt 0 -or $script:TuneSync) { $script:NetPending = @{ Strategy = $name; Why = $why }; return }
+    if (-not (Test-Path -LiteralPath (Join-Path $Root ($name + '.bat')))) { Write-Log "Сеть: стратегии «$name» больше нет — запустите АВТОНАСТРОЙКУ заново."; return }
+    $svc = (Get-SvcState 'zapret') -eq 'Running'
+    $cur = $null
+    if ($svc) { $cur = Get-InstalledStrategy }
+    elseif (@(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -gt 0) { $cur = Get-ManualStrategy }
+    else { return }   # the bypass is off: leave it off
+    if ($cur -eq $name) { return }
+    Write-Log "Сеть: $why — переключаю $cur → $name"
+    if ($svc) { Install-Strategy $name } else { Start-Strategy $name }
+    Show-TrayTip 'Стратегия для сети' "$($why): $name"
+    Show-Toast 'СЕТЬ!' $name
+}
+
+function Start-NetSetup {
+    if ($script:Jobs.Count -gt 0 -or $script:TuneSync) { Write-Log 'Подождите, предыдущее действие ещё выполняется.'; return }
+    if ($script:VpnActive) { Show-Toast 'СТОП!' 'выключите VPN — иначе виден его провайдер' $true; return }
+    $groups = @($ui.TuneTargets.Children | Where-Object { $_.IsChecked } | ForEach-Object { [string]$_.Tag })
+    if ($groups.Count -eq 0) { Show-Toast 'СТОП!' 'отметьте, на чём проверять' $true; return }
+    $ui.NetInfo.Text = 'Определяю роутер, провайдера и DNS…'
+    Start-Async 'Автонастройка: сеть, роутер, провайдер' ([scriptblock]::Create($NetIdCode + "`n" + $NetProbeWork.ToString())) @{} {
+        param($res, $errs, $ctx)
+        foreach ($e in $errs) { Write-Log $e }
+        if (-not $res) { Show-Toast 'ПРОВАЛ!' 'не удалось определить сеть' $true; Update-NetCard; return }
+        $script:NetProbe = $res
+        if ($res.Net) { $script:Net = $res.Net; $script:NetKey = [string]$res.Net.Key }
+        Write-Log ('Сеть: ' + (Format-NetName $res.Net) + $(if ($res.Router) { " ($($res.Router))" } else { '' }) + $(if ($res.Net -and $res.Net.Mtu) { ", MTU $($res.Net.Mtu)" } else { '' }))
+        if ($res.Isp) { Write-Log "Провайдер: $($res.Asn) $($res.Isp)$(if ($res.City) { ', ' + $res.City })" }
+        foreach ($n in $res.Notes) { Write-Log $n }
+        if ($res.DnsServers.Count) {
+            $via = $res.DnsServers -join ', '
+            if ($res.Net -and ($res.DnsServers -contains $res.Net.Gateway)) { $via += ' (через роутер)' }
+            Write-Log "DNS: $via"
+        }
+        foreach ($d in $res.Dns) { if ($d.State -ne 'ok') { Write-Log "DNS: $($d.Domain) — $($d.State)" } }
+        if ($res.DnsBad.Count) {
+            Write-Log ('Провайдер подменяет DNS для ' + ($res.DnsBad -join ', ') + '. zapret это не исправит: включите DNS-over-HTTPS (в браузере или в Windows 11: Параметры → Сеть → DNS → «Зашифрованный»). Подробнее — ДИАГНОСТИКА → DoH.')
+            Show-TrayTip 'DNS подменяется' 'Провайдер подменяет DNS — включите зашифрованный DNS (DoH). Подбор продолжается.' 'Warning'
+        }
+        $lines = @((Format-NetName $res.Net) + $(if ($res.Router) { ' (' + $res.Router + ')' } else { '' }))
+        if ($res.Isp) { $lines += 'Провайдер: ' + $res.Asn + ' ' + $res.Isp }
+        $lines += 'Подбираю стратегию…'
+        $ui.NetInfo.Text = $lines -join "`n"
+        Start-Tune $ctx -1 @{ Probe = $res }
+    } $groups
+}
+
+# tune finished inside the setup: apply the best strategy and remember it for this network
+function Complete-NetSetup($res, $ctx) {
+    $probe = $ctx.Setup.Probe
+    $best = $res.Best
+    if (-not $best -or $res.Cancelled) {
+        Show-Toast 'ПРОВАЛ!' 'рабочей стратегии не нашлось' $true
+        Update-NetCard; return
+    }
+    if ($res.Baseline) {
+        $b = $res.Baseline
+        if ($b.Total -and $b.Ok -ge $b.Total) { Write-Log 'Без обхода всё открывается: этот провайдер выбранные сайты не блокирует.' }
+        else { Write-Log "Без обхода открылось $($b.Ok) из $($b.Total) — провайдер блокирует (DPI)." }
+    }
+    $net = $probe.Net
+    if ($net) {
+        $list = @(Get-NetProfiles | Where-Object { $_.Key -ne $net.Key })
+        $list += [pscustomobject]@{
+            Key = [string]$net.Key; Name = [string]$net.Name; Type = [string]$net.Type; Gateway = [string]$net.Gateway; Router = [string]$probe.Router
+            Asn = [string]$probe.Asn; Isp = [string]$probe.Isp; Strategy = [string]$best.Label; Ok = [int]$best.Ok; Total = [int]$best.Total
+            Rank = [string](Get-TuneRank $best); Date = (Get-Date).ToString('dd.MM.yyyy')
+        }
+        try { Save-NetProfiles $list; Write-Log "Запомнено для сети: $($best.Label)" } catch { Write-Log ('Не удалось сохранить профиль сети: ' + $_.Exception.Message) }
+    }
+    # apply: replace what is running, or start it if the bypass was off
+    $current = $ctx.Service; if (-not $current) { $current = $ctx.Manual }
+    if ($ctx.Service) { if ($best.Label -ne $current) { Install-Strategy $best.Label } }
+    else {
+        $ctx.Manual = ''   # do not bring the old manual run back
+        Start-Strategy $best.Label
+    }
+    Show-TrayTip 'Автонастройка' "$($best.Label): $($best.Ok)/$($best.Total)"
+    Update-NetCard
+}
+
+$ui.BtnNetSetup.Add_Click({ Start-NetSetup })
+$ui.NetAutoSwitch.IsChecked = $script:NetSwitch
+$h = {
+    $script:NetSwitch = [bool]$ui.NetAutoSwitch.IsChecked
+    [IO.File]::WriteAllText($NetAutoFile, $(if ($script:NetSwitch) { 'on' } else { 'off' }), [Text.Encoding]::ASCII)
+    Write-Log $(if ($script:NetSwitch) { 'Сеть: стратегия будет меняться при смене сети.' } else { 'Сеть: автосмена стратегии выключена.' })
+    if ($script:NetSwitch) { $script:NetKey = $null; $script:NetSeen = $false }   # re-apply on the next detection
+}
+$ui.NetAutoSwitch.Add_Checked($h); $ui.NetAutoSwitch.Add_Unchecked($h)
 
 # ---------------------------------------------------------------- tray
 $script:TrayIcon = $null
@@ -3702,6 +3974,33 @@ if ($SelfTest) {
         $script:Vpn.Mode = 'ignore'   # never touch services on the CI machine
         Complete-VpnDetect
         Write-Output ('      ' + $ui.VpnInfo.Text)
+        Write-Output ('      сеть: ' + (Format-NetName $script:Net))
+    }
+    $steps['сеть: профили'] = {
+        $keep = $NetFile
+        $script:NetFile = Join-Path ([IO.Path]::GetTempPath()) ('zp3r-net-' + [guid]::NewGuid() + '.json')
+        try {
+            $script:NetSwitch = $false   # never switch strategies on the CI machine
+            Save-NetProfiles @([pscustomobject]@{ Key = 'mac:00-11-22-33-44-55'; Name = 'Тест'; Type = 'Wi-Fi'; Gateway = '192.168.1.1'; Router = 'Router'
+                Asn = 'AS1'; Isp = 'Test ISP'; Strategy = 'general'; Ok = 16; Total = 16; Rank = 'S'; Date = '01.01.2026' })
+            $p = Find-NetProfile 'mac:00-11-22-33-44-55'
+            if (-not $p -or $p.Strategy -ne 'general' -or $p.Isp -ne 'Test ISP') { throw 'профиль сети не сохранился или не читается' }
+            if (@(Get-NetProfiles).Count -ne 1) { throw 'профилей должно быть 1' }
+            $script:NetKey = $null; $script:NetSeen = $false
+            Update-Network ([pscustomobject]@{ Key = 'mac:00-11-22-33-44-55'; Gateway = '192.168.1.1'; Mac = '00-11-22-33-44-55'; Name = 'Тест'; Type = 'Wi-Fi'; Mtu = 1500; IfIndex = 1 })
+            if ($ui.NetInfo.Text -notmatch 'general') { throw ('карточка сети: ' + $ui.NetInfo.Text) }
+            Update-Network $null
+        } finally { Remove-Item -LiteralPath $script:NetFile -Force -ErrorAction SilentlyContinue; $script:NetFile = $keep }
+    }
+    $steps['сеть: роутер, провайдер, DNS'] = {
+        $ps = [powershell]::Create()
+        $null = $ps.AddScript($AsyncPrelude + "`n" + $NetIdCode + "`n" + $NetProbeWork.ToString())
+        $r = @($ps.Invoke())[-1]
+        $bad = @($ps.Streams.Error | Where-Object { $_.FullyQualifiedErrorId -match 'CommandNotFound|PropertyNotFound|ParameterBinding|MethodNotFound|InvokeMethodOnNull' })
+        $ps.Dispose()
+        if ($bad.Count) { throw ($bad -join ' | ') }
+        if (-not $r -or -not $r.PSObject.Properties['Dns']) { throw 'опрос сети ничего не вернул' }
+        Write-Output ("      сеть: $(Format-NetName $r.Net); провайдер: $($r.Asn) $($r.Isp); роутер: '$($r.Router)'; DNS: " + (($r.Dns | ForEach-Object { $_.Domain + '=' + $_.State }) -join ', '))
     }
     $failed = 0
     foreach ($k in $steps.Keys) {
