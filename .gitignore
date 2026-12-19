@@ -14,3 +14,9 @@ utils/vpn.txt
 utils/vpn_paused.txt
 utils/networks.json
 utils/netauto.txt
+# updater: previous version for a rollback, download staging, skipped version, release manifest
+utils/backup/
+utils/backup.new/
+utils/.update-*/
+utils/update_skip.txt
+utils/manifest.txt

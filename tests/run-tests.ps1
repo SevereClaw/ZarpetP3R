@@ -160,6 +160,206 @@ Check 'режимы обновления' {
     foreach ($m in 'ask', 'auto', 'off') { Set-ZUpdateMode $m $f; $seq += Get-ZUpdateMode $f }
     if (($seq -join ',') -ne 'off,ask,auto,off') { 'последовательность ' + ($seq -join ',') }
 }
+Check 'ссылки на архив только с релизов репозитория' {
+    if (-not (Test-ZDownloadUrl 'https://github.com/SevereClaw/ZarpetP3R/releases/download/v2.0.0-p5r.9/ZarpetP3R-2.0.0-p5r.9.zip')) { return 'своя ссылка не прошла' }
+    foreach ($u in @('https://github.com/evil/ZarpetP3R/releases/download/v1/x.zip', 'https://example.com/SevereClaw/ZarpetP3R/releases/download/x.zip',
+                     'http://github.com/SevereClaw/ZarpetP3R/releases/download/v1/x.zip', 'https://github.com/SevereClaw/ZarpetP3R/releases/download/../../x.zip', '')) {
+        if (Test-ZDownloadUrl $u) { return "прошла чужая ссылка: $u" }
+    }
+}
+Check 'пути из манифеста не выходят из папки' {
+    foreach ($k in @('..\x', 'a\..\..\x', '\Windows\x', 'C:\x', '')) { if (Test-ZSafeKey $k) { return "прошёл путь: $k" } }
+    if (-not (Test-ZSafeKey 'lists\list-general.txt')) { return 'обычный путь не прошёл' }
+}
+
+# ------------------------------------------------------------------------ installing an update
+Section 'Обновление: установка архива'
+$Sep = [IO.Path]::DirectorySeparatorChar
+$TBase = Join-Path ([IO.Path]::GetTempPath()) ('zp3r-upd-' + [guid]::NewGuid().ToString('N'))
+function TPath([string]$base, [string]$key) { Join-Path $base ($key -replace '\\', $Sep) }
+function TWrite([string]$base, [string]$key, [string]$text) {
+    $p = TPath $base $key
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $p))
+    [IO.File]::WriteAllText($p, $text)
+}
+function TRead([string]$base, [string]$key) {
+    $p = TPath $base $key
+    if (Test-Path -LiteralPath $p -PathType Leaf) { return [IO.File]::ReadAllText($p) }
+    return $null
+}
+function New-TTree([string]$dir, [hashtable]$files, [switch]$Manifest) {
+    foreach ($k in $files.Keys) { TWrite $dir $k $files[$k] }
+    if ($Manifest) { TWrite $dir 'utils\manifest.txt' ((@(New-ZManifest $dir) -join "`r`n") + "`r`n") }
+}
+function New-TRelease([string]$dir, [hashtable]$files) {
+    $stage = Join-Path $dir 'ZarpetP3R-test'
+    New-TTree $stage $files -Manifest
+    $zip = Join-Path $dir 'release.zip'
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Fastest, $true)
+    [pscustomobject]@{ Zip = $zip; Digest = 'sha256:' + (Get-ZFileHash $zip) }
+}
+# an installed v1 the user has worked with: own strategies, an edited one, own ipset, update mode
+function New-TInstall([string]$dir, [hashtable]$files, [switch]$NoManifest) {
+    New-TTree $dir $files -Manifest:(-not $NoManifest)
+    TWrite $dir 'general (EDITED).bat' 'edited-by-user'
+    TWrite $dir 'general (CUSTOM my).bat' 'custom'
+    TWrite $dir 'my own.bat' 'mine'
+    TWrite $dir 'lists\ipset-all.txt' 'ipset-user'
+    TWrite $dir 'utils\check_updates.enabled' 'AUTO'
+}
+$V1 = @{
+    'service.bat' = "set `"LOCAL_VERSION=2.0.0-p5r.1`"`r`n"; 'bin\winws2.exe' = 'exe-1'; 'utils\zapret-gui.ps1' = 'gui-1'; 'utils\updater.ps1' = 'upd-1'
+    'general.bat' = 'general-1'; 'general (OLD).bat' = 'old-1'; 'general (EDITED).bat' = 'edited-1'; 'lists\ipset-all.txt' = 'ipset-1'
+    'lua\same.lua' = 'same'; 'utils\check_updates.enabled' = 'ENABLED'
+}
+$V2 = @{
+    'service.bat' = "set `"LOCAL_VERSION=2.0.0-p5r.2`"`r`n"; 'bin\winws2.exe' = 'exe-2'; 'utils\zapret-gui.ps1' = 'gui-2'; 'utils\updater.ps1' = 'upd-2'
+    'general.bat' = 'general-2'; 'lists\ipset-all.txt' = 'ipset-2'; 'lua\same.lua' = 'same'; 'lua\new.lua' = 'new-2'
+    'utils\check_updates.enabled' = 'ENABLED'
+}
+$ZUpdRetries = 2   # a locked file fails fast in tests
+try {
+    $rel = New-TRelease (Join-Path $TBase 'rel') $V2
+    $r1 = Join-Path $TBase 'root1'
+    New-TInstall $r1 $V1
+
+    Check 'без контрольной суммы — отказ, файлы не тронуты' {
+        $threw = $false
+        try { $null = Install-ZUpdatePackage -Root $r1 -ZipPath $rel.Zip -Digest '' -NoServiceStop } catch { $threw = $true }
+        if (-not $threw) { return 'архив без SHA-256 установился' }
+        if ((TRead $r1 'utils\zapret-gui.ps1') -ne 'gui-1') { return 'файлы изменились' }
+        $threw = $false
+        try { $null = Invoke-ZarpetUpdateFiles $r1 'https://github.com/SevereClaw/ZarpetP3R/releases/download/v9/x.zip' '' } catch { $threw = ($_.Exception.Message -match 'SHA-256') }
+        if (-not $threw) { return 'Invoke-ZarpetUpdateFiles не отказал до скачивания' }
+    }
+    Check 'чужая контрольная сумма — отказ, файлы не тронуты' {
+        $threw = $false
+        try { $null = Install-ZUpdatePackage -Root $r1 -ZipPath $rel.Zip -Digest ('sha256:' + ('0' * 64)) -NoServiceStop } catch { $threw = $true }
+        if (-not $threw) { return 'архив с неверной SHA-256 установился' }
+        if ((TRead $r1 'bin\winws2.exe') -ne 'exe-1') { return 'файлы изменились' }
+    }
+    Check 'установка: замена, свои файлы и настройки на месте' {
+        $res = Install-ZUpdatePackage -Root $r1 -ZipPath $rel.Zip -Digest $rel.Digest -NoServiceStop
+        if (-not $res.Ok) { return 'не установилось: ' + $res.Log }
+        if ((Get-ZLocalVersion $r1) -ne '2.0.0-p5r.2') { return 'версия ' + (Get-ZLocalVersion $r1) }
+        foreach ($p in @(@('bin\winws2.exe', 'exe-2'), @('utils\zapret-gui.ps1', 'gui-2'), @('general.bat', 'general-2'), @('lua\new.lua', 'new-2'),
+                         @('general (EDITED).bat', 'edited-by-user'), @('general (CUSTOM my).bat', 'custom'), @('my own.bat', 'mine'),
+                         @('lists\ipset-all.txt', 'ipset-user'), @('utils\check_updates.enabled', 'AUTO'))) {
+            $t = TRead $r1 $p[0]
+            if ($t -ne $p[1]) { return "$($p[0]): '$t', ждали '$($p[1])'" }
+        }
+        if ($null -ne (TRead $r1 'general (OLD).bat')) { return 'не удалена стратегия, убранная из релиза' }
+        if ((TRead $r1 'utils\manifest.txt') -notmatch 'lua\\new\.lua') { return 'манифест не обновился' }
+        $b = Get-ZBackupInfo $r1
+        if (-not $b -or $b.From -ne '2.0.0-p5r.1' -or $b.To -ne '2.0.0-p5r.2' -or -not $b.Usable) { return 'нет резервной копии прошлой версии' }
+    }
+    Check 'повторная установка той же версии ничего не трогает' {
+        $res = Install-ZUpdatePackage -Root $r1 -ZipPath $rel.Zip -Digest $rel.Digest -NoServiceStop
+        if (-not $res.Ok -or $res.Log -notmatch 'уже совпадают') { return $res.Log }
+        if (-not (Get-ZBackupInfo $r1)) { return 'пропала резервная копия' }
+    }
+    Check 'откат к прошлой версии' {
+        $res = Invoke-ZRollback -Root $r1 -NoServiceStop
+        if (-not $res.Ok) { return 'не откатилось: ' + $res.Log }
+        foreach ($p in @(@('bin\winws2.exe', 'exe-1'), @('utils\zapret-gui.ps1', 'gui-1'), @('general.bat', 'general-1'), @('general (OLD).bat', 'old-1'),
+                         @('general (EDITED).bat', 'edited-by-user'), @('my own.bat', 'mine'), @('lists\ipset-all.txt', 'ipset-user'))) {
+            $t = TRead $r1 $p[0]
+            if ($t -ne $p[1]) { return "$($p[0]): '$t', ждали '$($p[1])'" }
+        }
+        if ($null -ne (TRead $r1 'lua\new.lua')) { return 'не убран файл, добавленный обновлением' }
+        if ((Get-ZLocalVersion $r1) -ne '2.0.0-p5r.1') { return 'версия ' + (Get-ZLocalVersion $r1) }
+        if (Get-ZBackupInfo $r1) { return 'резервная копия осталась' }
+        if (-not (Test-ZVersionSkipped '2.0.0-p5r.2' $r1)) { return 'откаченная версия не пропускается' }
+        if (Test-ZVersionSkipped '2.0.0-p5r.3' $r1) { return 'пропускается и следующая версия' }
+    }
+    Check 'после отката обновление вручную снова работает' {
+        $res = Install-ZUpdatePackage -Root $r1 -ZipPath $rel.Zip -Digest $rel.Digest -NoServiceStop
+        if (-not $res.Ok -or (Get-ZLocalVersion $r1) -ne '2.0.0-p5r.2') { return $res.Log }
+        if (Get-ZSkippedVersion $r1) { return 'отметка о пропуске не снята' }
+    }
+
+    Check 'сбой посреди обновления — всё возвращается' {
+        $r2 = Join-Path $TBase 'root2'
+        New-TInstall $r2 $V1
+        $bad = $V2.Clone(); $bad['utils\zzz.txt'] = 'last'
+        $relBad = New-TRelease (Join-Path $TBase 'relbad') $bad
+        [void][IO.Directory]::CreateDirectory((TPath $r2 'utils\zzz.txt'))   # a folder where a file must go: the copy fails
+        $res = Install-ZUpdatePackage -Root $r2 -ZipPath $relBad.Zip -Digest $relBad.Digest -NoServiceStop
+        if ($res.Ok) { return 'обновление прошло, хотя файл не записать' }
+        if (-not $res.RolledBack) { return 'не откатилось: ' + $res.Log }
+        foreach ($p in @(@('bin\winws2.exe', 'exe-1'), @('utils\zapret-gui.ps1', 'gui-1'), @('general.bat', 'general-1'), @('general (OLD).bat', 'old-1'))) {
+            $t = TRead $r2 $p[0]
+            if ($t -ne $p[1]) { return "$($p[0]): '$t', ждали '$($p[1])'" }
+        }
+        if ((Get-ZLocalVersion $r2) -ne '2.0.0-p5r.1') { return 'версия ' + (Get-ZLocalVersion $r2) }
+        if ($null -ne (TRead $r2 'lua\new.lua')) { return 'остался новый файл' }
+        if (Test-Path -LiteralPath (TPath $r2 'utils\backup.new')) { return 'осталась временная резервная копия' }
+    }
+    if ($OnWindows) {
+        Check 'занятый файл — обновление отменяется' {
+            $r3 = Join-Path $TBase 'root3'
+            New-TInstall $r3 $V1
+            $lock = [IO.File]::Open((TPath $r3 'utils\zapret-gui.ps1'), 'Open', 'ReadWrite', 'None')
+            try { $res = Install-ZUpdatePackage -Root $r3 -ZipPath $rel.Zip -Digest $rel.Digest -NoServiceStop } finally { $lock.Close() }
+            if ($res.Ok -or -not $res.RolledBack) { return $res.Log }
+            if ((TRead $r3 'bin\winws2.exe') -ne 'exe-1' -or (Get-ZLocalVersion $r3) -ne '2.0.0-p5r.1') { return 'файлы не вернулись' }
+        }
+    } else { Skip 'занятый файл' 'блокировки файлов есть только в Windows' }
+    Check 'без манифеста прошлой версии ничего не удаляется' {
+        $r4 = Join-Path $TBase 'root4'
+        New-TInstall $r4 $V1 -NoManifest
+        $res = Install-ZUpdatePackage -Root $r4 -ZipPath $rel.Zip -Digest $rel.Digest -NoServiceStop
+        if (-not $res.Ok) { return $res.Log }
+        if ((TRead $r4 'general (OLD).bat') -ne 'old-1' -or (TRead $r4 'my own.bat') -ne 'mine') { return 'удалены файлы без манифеста' }
+        if ((TRead $r4 'bin\winws2.exe') -ne 'exe-2') { return 'не обновилось' }
+    }
+} finally {
+    $ZUpdRetries = 6
+    Remove-Item -LiteralPath $TBase -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# ------------------------------------------------------------------------ folder permissions
+Section 'Права на папку'
+$IsAdmin = $false
+if ($OnWindows) { $IsAdmin = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
+if ($OnWindows) {
+    Check 'корень диска и папки профиля не закрываются' {
+        if (-not (Test-ZProtectableRoot ($env:SystemDrive + '\'))) { return "можно закрыть $($env:SystemDrive)\" }
+        if (-not (Test-ZProtectableRoot (Join-Path $env:USERPROFILE 'Desktop'))) { return 'можно закрыть рабочий стол' }
+        if (-not (Test-ZProtectableRoot $env:USERPROFILE)) { return 'можно закрыть папку профиля' }
+    }
+} else { Skip 'корень диска и папки профиля' 'не Windows' }
+if ($OnWindows -and $IsAdmin) {
+    $AclDir = Join-Path ([IO.Path]::GetTempPath()) ('zp3r-acl-' + [guid]::NewGuid().ToString('N'))
+    try {
+        TWrite $AclDir 'service.bat' 'x'; TWrite $AclDir 'bin\winws2.exe' 'x'; TWrite $AclDir 'utils\updater.ps1' 'x'
+        Check 'папка в TEMP: открыта для записи и лежит в ненадёжном месте' {
+            if (-not @(Get-ZFolderProblems $AclDir).Count) { return 'проблем не найдено, хотя папка пользователя' }
+            if (-not @(Get-ZLocationProblems $AclDir).Count) { return 'TEMP профиля считается надёжным местом' }
+            $threw = $false
+            try { Assert-ZSafeLocation $AclDir } catch { $threw = $true }
+            if (-not $threw) { return 'Assert-ZSafeLocation пропустил TEMP' }
+        }
+        Check 'Protect-ZFolder закрывает запись' {
+            $null = Protect-ZFolder $AclDir
+            $left = @(Get-ZFolderProblems $AclDir)
+            if ($left.Count) { return 'осталось: ' + ($left -join '; ') }
+            $acl = Get-Acl -LiteralPath (TPath $AclDir 'utils\updater.ps1')
+            if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544') { return 'владелец файла не Администраторы' }
+        }
+        $sys = $env:SystemDrive + '\'
+        $loc = @(Get-ZLocationProblems (Join-Path $sys 'zapret'))
+        Write-Host ('        место ' + $sys + 'zapret: ' + $(if ($loc.Count) { $loc -join '; ' } else { 'надёжное' }))
+    } finally { Remove-Item -LiteralPath $AclDir -Recurse -Force -ErrorAction SilentlyContinue }
+} else { Skip 'проверка и закрытие прав' 'нужны Windows и права администратора' }
+
+# ------------------------------------------------------------------------ release lookup without the API
+Section 'Поиск релиза без GitHub API'
+$tag = $null; $tagErr = $null
+try { $tag = Get-ZLatestTag } catch { $tagErr = $_.Exception.Message }
+if ($tagErr) { Skip 'тег со страницы релизов' "нет ответа: $tagErr" }
+else { Check "тег последнего релиза со страницы релизов ($tag)" { if ($tag -notmatch '^v\d+\.\d+\.\d+[a-z]*-p5r\.\d+$') { "тег: $tag" } } }
 
 # ------------------------------------------------------------------------ presets & sounds
 Section 'Пресеты и звуки'

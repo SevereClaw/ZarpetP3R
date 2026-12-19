@@ -4,6 +4,7 @@
 
 param(
     [switch]$Updated,
+    [switch]$RolledBack,   # restarted after a rollback to the previous version
     [string]$ResumeService = '',
     [string]$ResumeManual = '',
     [switch]$Tray,
@@ -21,7 +22,7 @@ $ServiceBat = Join-Path $Root 'service.bat'
 $GuiLastFile = Join-Path $Utils 'gui_last_strategy.txt'
 
 # Already running (e.g. in the tray)? Ask that copy to show its window and quit.
-if (-not $Updated -and -not $ResumeService -and -not $ResumeManual -and -not $SelfTest) {
+if (-not $Updated -and -not $RolledBack -and -not $ResumeService -and -not $ResumeManual -and -not $SelfTest) {
     try {
         $showEv = [Threading.EventWaitHandle]::OpenExisting('Local\ZarpetP3R-Show', [Security.AccessControl.EventWaitHandleRights]'Modify, Synchronize')
         if (-not $Tray) { [void]$showEv.Set() }
@@ -34,6 +35,7 @@ $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.
 if (-not $SelfTest -and -not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     $argLine = '-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "' + $PSCommandPath + '"'
     if ($Updated) { $argLine += ' -Updated' }
+    if ($RolledBack) { $argLine += ' -RolledBack' }
     if ($ResumeService) { $argLine += ' -ResumeService "' + $ResumeService + '"' }
     if ($ResumeManual) { $argLine += ' -ResumeManual "' + $ResumeManual + '"' }
     if ($Tray) { $argLine += ' -Tray' }
@@ -76,7 +78,7 @@ $script:ShowEvent = $null
 try {
     $created = $false
     $script:GuiMutex = [System.Threading.Mutex]::new($false, $ZUpdMutex, [ref]$created)
-    if (-not $created -and -not $Updated -and -not $ResumeService -and -not $ResumeManual -and -not $SelfTest) {
+    if (-not $created -and -not $Updated -and -not $RolledBack -and -not $ResumeService -and -not $ResumeManual -and -not $SelfTest) {
         # another elevated copy is running: bring it up and leave
         try { $e = [Threading.EventWaitHandle]::OpenExisting('Local\ZarpetP3R-Show'); if (-not $Tray) { [void]$e.Set() }; $e.Dispose() } catch { }
         exit
@@ -988,13 +990,14 @@ $xaml = @'
                 <Border Style="{StaticResource P5Label}">
                   <TextBlock Style="{StaticResource P5LabelText}" Text="АВТООБНОВЛЕНИЕ"/>
                 </Border>
-                <TextBlock Style="{StaticResource Hint}" Text="САМО — ставит новые версии без вопросов: при запуске, раз в 6 часов пока окно открыто или свёрнуто в трей, и раз в день фоновой задачей Windows, даже если программа закрыта (служба переустанавливается с той же стратегией). СПРАШИВАТЬ — только предлагает. Списки, настройки, фейки и свои стратегии сохраняются."/>
+                <TextBlock Style="{StaticResource Hint}" Text="САМО — ставит новые версии без вопросов: при запуске, раз в 6 часов пока окно открыто или свёрнуто в трей, и раз в день фоновой задачей Windows, даже если программа закрыта (служба переустанавливается с той же стратегией). СПРАШИВАТЬ — только предлагает. Списки, настройки, фейки и свои стратегии сохраняются. Архив проверяется по SHA-256; если что-то пошло не так, файлы возвращаются, а прошлую версию можно вернуть кнопкой «↩ ВЕРНУТЬ ПРОШЛУЮ»."/>
                 <WrapPanel>
                   <RadioButton x:Name="UpdAuto" GroupName="Upd" Style="{StaticResource P5Chip}" Content="САМО"/>
                   <RadioButton x:Name="UpdOn" GroupName="Upd" Style="{StaticResource P5Chip}" Content="СПРАШИВАТЬ"/>
                   <RadioButton x:Name="UpdOff" GroupName="Upd" Style="{StaticResource P5Chip}" Content="ВЫКЛ"/>
                 </WrapPanel>
                 <TextBlock x:Name="UpdTaskInfo" Style="{StaticResource Hint}" Text=""/>
+                <TextBlock x:Name="UpdBackupInfo" Style="{StaticResource Hint}" Text=""/>
                 <Border Style="{StaticResource P5Label}">
                   <TextBlock Style="{StaticResource P5LabelText}" Text="СПИСКИ"/>
                 </Border>
@@ -1004,6 +1007,7 @@ $xaml = @'
               <StackPanel Grid.Column="1" Margin="18,0,0,0">
                 <Button x:Name="BtnCheckVer" Style="{StaticResource P5Btn}" Content="ПРОВЕРИТЬ ВЕРСИЮ"/>
                 <Button x:Name="BtnDoUpdate" Style="{StaticResource P5BtnRed}" Content="★ ОБНОВИТЬ" IsEnabled="False"/>
+                <Button x:Name="BtnRollback" Style="{StaticResource P5Btn}" Content="↩ ВЕРНУТЬ ПРОШЛУЮ" IsEnabled="False"/>
                 <Button x:Name="BtnOpenRelease" Style="{StaticResource P5Btn}" Content="СТРАНИЦА РЕЛИЗОВ"/>
                 <Button x:Name="BtnIpsetUpd" Style="{StaticResource P5Btn}" Content="ОБНОВИТЬ IPSET"/>
                 <Button x:Name="BtnHostsUpd" Style="{StaticResource P5Btn}" Content="ПРОВЕРИТЬ HOSTS"/>
@@ -1344,6 +1348,7 @@ function Ask-Confirm([string]$text, [scriptblock]$onYes) {
 # Work runs in a separate runspace so the window keeps animating.
 $AsyncPrelude = @'
 $ErrorActionPreference = 'Continue'
+$ProgressPreference = 'SilentlyContinue'   # the progress bar slows Invoke-WebRequest down many times in PowerShell 5.1
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 function Invoke-Cmd([string]$CmdLine) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -1365,7 +1370,7 @@ function Invoke-Cmd([string]$CmdLine) {
 
 $script:Jobs = New-Object System.Collections.ArrayList
 $script:BusyButtons = @('BtnRun','BtnStop','BtnInstall','BtnRemove','BtnRestart','BtnRestart2','BtnCheckVer','BtnIpsetUpd',
-                        'BtnHostsUpd','BtnDiag','BtnFixConflicts','BtnDiscordCache','BtnDoUpdate','UpdateBadge',
+                        'BtnHostsUpd','BtnDiag','BtnFixConflicts','BtnDiscordCache','BtnDoUpdate','BtnRollback','UpdateBadge',
                         'BtnRunLog','BtnTuneStart','BtnTuneRun','BtnTuneInstall','BtnTuneEdit','BtnBldCheck','BtnBldSave','BtnBldSaveRun',
                         'BtnBldDelete','BtnListsSave','BtnGfSave','BtnFakeSave')
 
@@ -1381,6 +1386,7 @@ function Update-Busy {
         if ($busy) { $ui[$b].IsEnabled = $false }
         elseif ($b -eq 'BtnFixConflicts') { $ui[$b].IsEnabled = $script:HasConflicts }
         elseif ($b -eq 'BtnDoUpdate') { $ui[$b].IsEnabled = [bool]$script:Release }
+        elseif ($b -eq 'BtnRollback') { $ui[$b].IsEnabled = [bool]$script:Backup }
         elseif ($b -in @('BtnTuneRun', 'BtnTuneInstall', 'BtnTuneEdit')) { $ui[$b].IsEnabled = [bool]($script:TuneResult -and $script:TuneResult.Best) }
         elseif ($b -eq 'BtnBldDelete') { $ui[$b].IsEnabled = [bool]($script:Bld -and $script:Bld.Path -and $script:Bld.Name -like 'general (CUSTOM*') }
         else { $ui[$b].IsEnabled = $true }
@@ -1872,6 +1878,26 @@ $DiagWork = {
     } else { Add-R ok 'Не в OneDrive' }
     if (-not (Test-Path -LiteralPath (Join-Path $Root 'bin\WinDivert64.sys'))) { Add-R fail 'Файл bin\WinDivert64.sys не найден (антивирус?)' }
 
+    # the service, the background update and the tray autostart run this folder's files with full rights
+    try {
+        . (Join-Path $Root 'utils\updater.ps1') -LibraryOnly
+        if (Test-Path -LiteralPath (Join-Path $Root '.git')) { Add-R warn 'Запуск из рабочей копии git: права на папку не проверяются и не меняются' }
+        else {
+            $fp = @(Get-ZFolderProblems $Root)
+            if (-not $fp.Count) { Add-R ok 'Папка zapret защищена: менять её файлы можно только с правами администратора' }
+            else {
+                $err = ''
+                try { $null = Protect-ZFolder $Root } catch { $err = $_.Exception.Message }
+                $fp2 = @(Get-ZFolderProblems $Root)
+                if (-not $fp2.Count) { Add-R ok ('Файлы zapret мог изменить кто угодно без прав администратора (' + $fp[0] + ') — запись закрыта') }
+                else { Add-R fail ('Файлы zapret может изменить программа без прав администратора: ' + $fp2[0] + $(if ($err) { '. ' + $err } else { '' })) }
+            }
+        }
+        $lp = @(Get-ZLocationProblems $Root)
+        if ($lp.Count) { Add-R fail ('Папку zapret можно подменить без прав администратора: ' + $lp[0] + '. Перенесите её, например, в C:\zapret — пока она здесь, фоновое обновление и автозапуск в трей не включаются') }
+        else { Add-R ok 'Папка zapret лежит там, где её не подменить без прав администратора' }
+    } catch { Add-R warn ('Права на папку проверить не удалось: ' + $_.Exception.Message) }
+
     $vpn = @($running | Where-Object { $_.Name -match 'VPN|HappService' -or $_.DisplayName -match 'VPN|HappService' } | ForEach-Object { $_.Name })
     if ($vpn.Count) { Add-R warn ('Найдены VPN-службы: ' + ($vpn -join ', ') + '. Отключите VPN') } else { Add-R ok 'VPN-службы не найдены' }
 
@@ -2005,38 +2031,23 @@ function Clear-DiscordCache {
 
 # ---------------------------------------------------------------- updates
 $AppRepo     = 'SevereClaw/ZarpetP3R'
-$ReleaseApi  = "https://api.github.com/repos/$AppRepo/releases/latest"
 $ReleaseUrl  = "https://github.com/$AppRepo/releases/latest"
 $UpstreamUrl = 'https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/.service/version.txt'
 $IpsetUrl    = 'https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/ipset-service.txt'
 $HostsUrl    = 'https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/hosts'
 $script:Release = $null
+$script:Backup = $null    # the previous version saved by the last update, if it can be restored
 
-# 1 if $a is newer than $b, -1 if older, 0 if equal ("2.0.0-p5r.2" -> 2,0,0,2)
 # $Mode: manual (button) | startup | timer (periodic, quiet on errors)
 function Check-Version([string]$Mode = 'manual') {
     $work = {
-        $res = [ordered]@{ Tag = $null; Version = $null; ZipUrl = $null; ZipName = $null; Digest = $null; Notes = ''; Upstream = $null; Error = $null }
-        try {
-            $r = Invoke-RestMethod -Uri $Api -UseBasicParsing -TimeoutSec 10 -Headers @{ Accept = 'application/vnd.github+json' }
-            $res.Tag = [string]$r.tag_name
-            $res.Version = $res.Tag.TrimStart('v', 'V')
-            $res.Notes = [string]$r.body
-            $asset = @($r.assets | Where-Object { $_.name -like '*.zip' }) | Select-Object -First 1
-            if ($asset) {
-                $res.ZipUrl = [string]$asset.browser_download_url
-                $res.ZipName = [string]$asset.name
-                if ($asset.PSObject.Properties['digest'] -and $asset.digest) { $res.Digest = [string]$asset.digest }
-            }
-        } catch {
-            $code = $null
-            try { $code = [int]$_.Exception.Response.StatusCode } catch { }
-            if ($code -eq 404) { $res.Error = 'В репозитории ещё нет релизов' } else { $res.Error = $_.Exception.Message }
-        }
-        try { $res.Upstream = (Invoke-WebRequest -Uri $Upstream -UseBasicParsing -TimeoutSec 8).Content.Trim() } catch { }
-        [pscustomobject]$res
+        . (Join-Path $Root 'utils\updater.ps1') -LibraryOnly
+        $res = Get-ZLatestRelease
+        $up = $null
+        try { $up = (Invoke-WebRequest -Uri $Upstream -UseBasicParsing -TimeoutSec 8).Content.Trim() } catch { }
+        $res | Add-Member -NotePropertyName Upstream -NotePropertyValue $up -PassThru
     }
-    Start-Async 'Проверка обновлений ZarpetP3R' $work @{ Api = $ReleaseApi; Upstream = $UpstreamUrl } {
+    Start-Async 'Проверка обновлений ZarpetP3R' $work @{ Upstream = $UpstreamUrl } {
         param($res, $errs, $silent)
         foreach ($e in $errs) { Write-Log $e }
         if (-not $res) { return }
@@ -2051,17 +2062,28 @@ function Check-Version([string]$Mode = 'manual') {
             if ($silent -eq 'manual') { Show-Toast 'ОШИБКА!' 'GitHub не ответил' $true }
             return
         }
+        if ($res.Source -eq 'page' -and $silent -eq 'manual') { Write-Log 'GitHub API не ответил (лимит запросов?) — версия взята со страницы релизов.' }
         $ui.VerRemote.Text = $res.Version
         $cmp = Compare-AppVersion $res.Version $LocalVersion
-        if ($cmp -gt 0 -and $res.ZipUrl) {
+        if ($cmp -gt 0 -and $res.ZipUrl -and -not $res.Digest) {
+            $script:Release = $null
+            $ui.UpdateBadge.Visibility = 'Collapsed'
+            Update-Busy
+            $ui.UpdInfo.Text = "Есть версия $($res.Version), но у её архива нет контрольной суммы SHA-256 — ставить его небезопасно. Скачайте архив со страницы релизов."
+            Write-Log "Версия $($res.Version) без контрольной суммы SHA-256 — сама не ставится."
+            if ($silent -eq 'manual') { Show-Toast 'НОВАЯ ВЕРСИЯ' 'без SHA-256 — только вручную' $true }
+        } elseif ($cmp -gt 0 -and $res.ZipUrl) {
             $script:Release = $res
-            $ui.UpdInfo.Text = "Доступна версия $($res.Version). Нажмите «ОБНОВИТЬ»."
+            $skipped = Test-ZVersionSkipped $res.Version $Root
+            $ui.UpdInfo.Text = "Доступна версия $($res.Version). Нажмите «ОБНОВИТЬ»." + $(if ($skipped) { ' Сама она не поставится: с неё откатывались.' } else { '' })
             $ui.UpdateBadge.Content = "★ ОБНОВИТЬ ДО $($res.Version)"
             $ui.UpdateBadge.Visibility = 'Visible'
             Update-Busy
             Write-Log "Доступна новая версия ZarpetP3R: $($res.Version)"
             if ($silent -eq 'manual') {
                 Show-Toast 'НОВАЯ ВЕРСИЯ!' $res.Version
+            } elseif ($skipped) {
+                Write-Log "С версии $($res.Version) откатывались — сама она не поставится, только кнопкой «ОБНОВИТЬ»."
             } elseif ((Get-ZUpdateMode $UpdFile) -eq 'auto') {
                 if ($script:Jobs.Count -le 1 -and -not $script:TuneSync) {
                     Write-Log "Автообновление: ставлю $($res.Version)"
@@ -2096,42 +2118,88 @@ $UpdateWork = {
     . (Join-Path $Root 'utils\updater.ps1') -LibraryOnly
     Invoke-ZarpetUpdateFiles $Root $ZipUrl $Digest
 }
+$RollbackWork = {
+    . (Join-Path $Root 'utils\updater.ps1') -LibraryOnly
+    Invoke-ZRollback $Root
+}
 
 function Resume-AfterFailedUpdate($ctx) {
     if ($ctx.Service -and -not (Get-SvcState 'zapret')) { Install-Strategy $ctx.Service }
     elseif ($ctx.Manual -and @(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -eq 0) { Start-Strategy $ctx.Manual }
 }
 
+# what runs now, to bring it back after an update, a rollback or a failure
+function Get-BypassContext([string]$Version = '') {
+    $ctx = @{ Service = ''; Manual = ''; Version = $Version }
+    if ((Get-SvcState 'zapret') -and (Get-InstalledStrategy)) { $ctx.Service = Get-InstalledStrategy }
+    elseif (@(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -gt 0) { $m = Get-ManualStrategy; if ($m) { $ctx.Manual = $m } }
+    return $ctx
+}
+
+# start the GUI from the new files and leave; the new copy brings the bypass back
+function Restart-Gui([string]$Flag, $ctx) {
+    $argLine = '-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "' + (Join-Path $Utils 'zapret-gui.ps1') + '" ' + $Flag
+    if ($ctx.Service) { $argLine += ' -ResumeService "' + $ctx.Service + '"' }
+    elseif ($ctx.Manual) { $argLine += ' -ResumeManual "' + $ctx.Manual + '"' }
+    if (-not $window.IsVisible) { $argLine += ' -Tray' }
+    Write-Log 'Перезапуск интерфейса...'
+    try { if ($script:GuiMutex) { $script:GuiMutex.Dispose(); $script:GuiMutex = $null } } catch { }
+    Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -WorkingDirectory $Root -WindowStyle Hidden | Out-Null
+    Exit-App
+}
+
+function Update-BackupInfo {
+    $script:Backup = $null
+    try { $b = Get-ZBackupInfo $Root; if ($b -and $b.Usable) { $script:Backup = $b } } catch { }
+    $t = ''
+    if ($script:Backup) { $t = "Резервная копия: версия $($script:Backup.From), сохранена $($script:Backup.Date) перед обновлением до $($script:Backup.To). Вернуть — «↩ ВЕРНУТЬ ПРОШЛУЮ»." }
+    $skip = $null
+    try { $skip = Get-ZSkippedVersion $Root } catch { }
+    if ($skip) { $t = ($t + " С версии $skip откатывались: сама она не поставится.").Trim() }
+    $ui.UpdBackupInfo.Text = $t
+    Update-Busy
+}
+
 function Start-AppUpdate {
     $rel = $script:Release
     if (-not $rel -or -not $rel.ZipUrl) { Show-Toast 'СТОП!' 'сначала проверьте версию' $true; return }
-    $ctx = @{ Service = ''; Manual = ''; Version = $rel.Version }
-    if ((Get-SvcState 'zapret') -and (Get-InstalledStrategy)) { $ctx.Service = Get-InstalledStrategy }
-    elseif (@(Get-Process -Name winws2 -ErrorAction SilentlyContinue).Count -gt 0) { $m = Get-ManualStrategy; if ($m) { $ctx.Manual = $m } }
+    $ctx = Get-BypassContext $rel.Version
     Start-Async "Обновление до $($rel.Version)" $UpdateWork @{ ZipUrl = $rel.ZipUrl; Digest = $rel.Digest } {
         param($res, $errs, $ctx)
         foreach ($e in $errs) { Write-Log $e }
         if (-not $res) {
             Show-Toast 'ПРОВАЛ!' 'обновление не удалось — см. лог' $true
-            Write-Log 'Файлы не тронуты или обновлены частично. Попробуйте ещё раз или скачайте архив со страницы релизов.'
+            Write-Log 'Файлы не изменены. Попробуйте ещё раз или скачайте архив со страницы релизов.'
             Resume-AfterFailedUpdate $ctx
             return
         }
         Write-Log $res.Log
         if (-not $res.Ok) {
-            Write-Log ('Не удалось заменить: ' + ($res.Failed -join ', '))
-            Show-Toast 'ЧАСТИЧНО' 'часть файлов занята — см. лог' $true
+            if ($res.RolledBack) { Show-Toast 'ОТМЕНЕНО' 'файл занят — прошлая версия на месте' $true }
+            else { Show-Toast 'ПРОВАЛ!' 'часть файлов не вернулась — см. лог' $true }
             Resume-AfterFailedUpdate $ctx
+            Update-BackupInfo
             return
         }
-        $argLine = '-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "' + (Join-Path $Utils 'zapret-gui.ps1') + '" -Updated'
-        if ($ctx.Service) { $argLine += ' -ResumeService "' + $ctx.Service + '"' }
-        elseif ($ctx.Manual) { $argLine += ' -ResumeManual "' + $ctx.Manual + '"' }
-        if (-not $window.IsVisible) { $argLine += ' -Tray' }
-        Write-Log 'Перезапуск интерфейса...'
-        try { if ($script:GuiMutex) { $script:GuiMutex.Dispose(); $script:GuiMutex = $null } } catch { }
-        Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -WorkingDirectory $Root -WindowStyle Hidden | Out-Null
-        Exit-App
+        Restart-Gui '-Updated' $ctx
+    } $ctx
+}
+
+function Start-AppRollback {
+    $b = $script:Backup
+    if (-not $b) { Show-Toast 'СТОП!' 'резервной копии нет' $true; return }
+    $ctx = Get-BypassContext $b.From
+    Start-Async "Возврат к версии $($b.From)" $RollbackWork @{} {
+        param($res, $errs, $ctx)
+        foreach ($e in $errs) { Write-Log $e }
+        if ($res) { Write-Log $res.Log }
+        if (-not $res -or -not $res.Ok) {
+            Show-Toast 'ПРОВАЛ!' 'вернуть не вышло — см. лог' $true
+            Resume-AfterFailedUpdate $ctx
+            Update-BackupInfo
+            return
+        }
+        Restart-Gui '-RolledBack' $ctx
     } $ctx
 }
 
@@ -3047,6 +3115,11 @@ $ui.BtnCheckVer.Add_Click({ Check-Version 'manual' })
 $ui.BtnDoUpdate.Add_Click({
     if ($script:Release) { Ask-Confirm "Обновить ZarpetP3R до $($script:Release.Version)? Обход ненадолго остановится, настройки сохранятся." { Start-AppUpdate } }
 })
+$ui.BtnRollback.Add_Click({
+    if ($script:Backup) {
+        Ask-Confirm "Вернуть ZarpetP3R $($script:Backup.From) вместо $LocalVersion? Обход ненадолго остановится, настройки и списки сохранятся. Версия $LocalVersion потом сама не поставится — только кнопкой «ОБНОВИТЬ»." { Start-AppRollback }
+    }
+})
 $ui.UpdateBadge.Add_Click({ $ui.NavUpdates.IsChecked = $true })
 $ui.BtnOpenRelease.Add_Click({ Start-Process $ReleaseUrl | Out-Null })
 $ui.BtnIpsetUpd.Add_Click({ Update-Ipset })
@@ -3089,7 +3162,7 @@ $window.Dispatcher.Add_UnhandledException({
 $jobTimer = New-Object System.Windows.Threading.DispatcherTimer
 $jobTimer.Interval = [TimeSpan]::FromMilliseconds(150)
 $jobTimer.Add_Tick({
-    Update-TuneProgress; Complete-Jobs; Complete-TaskQuery; Check-Launch
+    Update-TuneProgress; Complete-Jobs; Complete-TaskQuery; Complete-FolderGuard; Check-Launch
     try { if ($script:ShowEvent -and $script:ShowEvent.WaitOne(0)) { Show-FromTray } } catch { }
 })
 $jobTimer.Start()
@@ -3116,6 +3189,7 @@ function Get-AutostartScript {
 }
 function Set-Autostart([bool]$on) {
     if ($on) {
+        Assert-ZSafeLocation $Root   # the task starts this folder's GUI with admin rights at every logon
         $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
         $gui = Join-Path $Utils 'zapret-gui.ps1'
         $action = New-ScheduledTaskAction -Execute 'powershell.exe' -WorkingDirectory $Root `
@@ -3140,6 +3214,69 @@ $ui.AsOff.Add_Checked({
     if ($script:Loading) { return }
     try { Set-Autostart $false; Write-Log 'Автозапуск выключен.' } catch { Write-Log ('Автозапуск: ' + $_.Exception.Message) }
 })
+
+# ---------------------------------------------------------------- folder permissions
+# The service (SYSTEM), the background update (SYSTEM) and the tray autostart (admin) run files from
+# this folder. At start: close it for writing without admin rights; if the folder itself can be swapped
+# (Desktop, Downloads, a flash drive), remove this folder's elevated tasks and say where to move it.
+$script:FolderJob = $null
+$script:FolderState = $null
+function Start-FolderGuard {
+    if ($script:FolderJob) { return }
+    $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
+    foreach ($kv in @{ Root = $Root; Lib = $UpdaterLib; Tasks = @($ZUpdTask, $AsTask) }.GetEnumerator()) { $rs.SessionStateProxy.SetVariable($kv.Key, $kv.Value) }
+    $ps = [powershell]::Create(); $ps.Runspace = $rs
+    $null = $ps.AddScript({
+        $ErrorActionPreference = 'Continue'
+        . $Lib -LibraryOnly
+        $o = [ordered]@{ Git = $false; Before = @(); After = @(); Error = ''; Location = @(); Removed = @() }
+        if (Test-Path -LiteralPath (Join-Path $Root '.git')) { $o.Git = $true }
+        else {
+            $o.Before = @(Get-ZFolderProblems $Root)
+            if ($o.Before.Count) {
+                try { $null = Protect-ZFolder $Root } catch { $o.Error = $_.Exception.Message }
+                $o.After = @(Get-ZFolderProblems $Root)
+            }
+        }
+        $o.Location = @(Get-ZLocationProblems $Root)
+        if ($o.Location.Count) {
+            foreach ($t in $Tasks) {
+                $task = Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
+                $args0 = [string](@($task.Actions)[0].Arguments)
+                if ($task -and $args0.IndexOf($Root + '\', [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    try { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction Stop; $o.Removed += $t } catch { }
+                }
+            }
+        }
+        [pscustomobject]$o
+    })
+    $script:FolderJob = [pscustomobject]@{ PS = $ps; RS = $rs; H = $ps.BeginInvoke() }
+}
+
+function Complete-FolderGuard {
+    $j = $script:FolderJob
+    if (-not $j -or -not $j.H.IsCompleted) { return }
+    $script:FolderJob = $null
+    $o = $null
+    try { $o = @($j.PS.EndInvoke($j.H))[-1] } catch { Write-Log ('Права на папку: ' + $_.Exception.Message) }
+    try { $j.PS.Dispose(); $j.RS.Close(); $j.RS.Dispose() } catch { }
+    if (-not $o) { return }
+    $script:FolderState = $o
+    if ($o.Git) { Write-Log 'Запуск из рабочей копии git: права на папку не меняются.' }
+    elseif ($o.Before.Count -and -not $o.After.Count) {
+        Write-Log ('Папку zapret мог изменить кто угодно без прав администратора (' + $o.Before[0] + '). Запись закрыта: менять её файлы теперь можно только с правами администратора.')
+    } elseif ($o.After.Count) {
+        Write-Log ('Не удалось закрыть запись в папку zapret: ' + $o.After[0] + $(if ($o.Error) { '. ' + $o.Error } else { '' }))
+    }
+    if ($o.Location.Count) {
+        Write-Log ('Внимание: папку zapret может подменить программа без прав администратора (' + $o.Location[0] + '). Перенесите её, например, в C:\zapret.')
+        if ($o.Removed.Count) {
+            Write-Log ('Пока папка здесь, отключено: ' + (($o.Removed | ForEach-Object { if ($_ -eq $ZUpdTask) { 'фоновое обновление' } else { 'автозапуск в трей' } }) -join ', ') + '.')
+            Update-TaskInfo; Start-TaskQuery
+        }
+        Show-Toast 'НЕНАДЁЖНОЕ МЕСТО' 'перенесите zapret в C:\zapret' $true
+    }
+}
 
 # ---------------------------------------------------------------- watchdog
 $WdFile = Join-Path $Utils 'watchdog.txt'
@@ -3903,6 +4040,7 @@ elseif ($strategies.Count) { $ui.StrategyList.SelectedIndex = 0 }
 
 $script:LastTsRow = $null
 Load-Settings
+Update-BackupInfo
 Refresh-Status -Full
 Write-Log "Готов. Стратегий найдено: $($strategies.Count). Папка: $Root"
 if ($Root -match '[а-яА-ЯёЁ]') { Write-Log 'Внимание: в пути есть кириллица — если обход не работает, перенесите папку в C:\zapret' }
@@ -3916,6 +4054,12 @@ function Start-Session {
         Show-Toast 'ОБНОВЛЕНО!' "версия $LocalVersion"
         Write-Log "ZarpetP3R обновлён до $LocalVersion."
     }
+    if ($RolledBack) {
+        Show-Toast 'ВЕРНУЛИ!' "версия $LocalVersion"
+        $skip = Get-ZSkippedVersion $Root
+        Write-Log ("Возвращена версия $LocalVersion." + $(if ($skip) { " Версия $skip сама больше не поставится — только кнопкой «ОБНОВИТЬ»." } else { '' }))
+    }
+    Start-FolderGuard
     if ($ResumeService) {
         if (Test-Path -LiteralPath (Join-Path $Root ($ResumeService + '.bat'))) { Install-Strategy $ResumeService }
         else { Write-Log "Стратегии «$ResumeService» больше нет — выберите другую и нажмите «В СЛУЖБУ»." }
@@ -3965,6 +4109,14 @@ if ($SelfTest) {
         foreach ($r in $fake.Sorted) { $null = New-TuneRow $r 1 $true }
     }
     $steps['меню трея'] = { Update-TrayMenu; Update-TrayIcon }
+    $steps['обновления: резервная копия'] = { Update-BackupInfo; Update-Busy; if ($ui.BtnRollback.IsEnabled -and -not $script:Backup) { throw 'кнопка отката без резервной копии' } }
+    $steps['папка: права (только чтение)'] = {
+        # never change permissions on the CI machine: only read them
+        $fp = @(Get-ZFolderProblems $Root 3)
+        $lp = @(Get-ZLocationProblems $Root)
+        Write-Output ('      папка: ' + $(if ($fp.Count) { $fp -join '; ' } else { 'защищена' }))
+        Write-Output ('      место: ' + $(if ($lp.Count) { $lp -join '; ' } else { 'надёжное' }))
+    }
     $steps['сторож: настройки'] = { Load-WdPanel; $null = Get-WdConfig }
     $steps['VPN: настройки'] = { Load-VpnPanel; $null = Get-VpnConfig; $null = ConvertTo-ProcList 'xray.exe, sing-box;bad name,mihomo' }
     $steps['VPN: определение'] = {

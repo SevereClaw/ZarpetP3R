@@ -4,6 +4,7 @@ param([string]$Version)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
+. (Join-Path $repo 'utils/updater.ps1') -LibraryOnly   # New-ZManifest
 
 if (-not $Version) {
     $m = Select-String -LiteralPath (Join-Path $repo 'service.bat') -Pattern 'set "LOCAL_VERSION=([^"]+)"' | Select-Object -First 1
@@ -53,13 +54,25 @@ if ($csc -and (Test-Path $csc)) {
 } else { throw 'No C# compiler found (csc.exe or mcs)' }
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) { throw 'Launcher build failed' }
 
+# --- manifest: every shipped file with its SHA-256. The updater removes only files listed in the
+# installed version's manifest (and not changed by the user), so the user's own files stay.
+$manifest = Join-Path $stage 'utils/manifest.txt'
+$lines = @(New-ZManifest $stage)
+[IO.File]::WriteAllText($manifest, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding($false)))
+Write-Host "Manifest: $($lines.Count) files"
+
 # --- zip
 $zip = Join-Path $dist "$name.zip"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
 Remove-Item $verSrc -Force
-Write-Host "Built $zip"
+# checksum next to the zip: the updater uses it when the GitHub API is unavailable
+$sha = "$zip.sha256"
+$hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+[IO.File]::WriteAllText($sha, "$hash  $name.zip`n", [Text.Encoding]::ASCII)
+Write-Host "Built $zip ($hash)"
 $outFile = $env:GITHUB_OUTPUT
 if (-not $outFile) { $outFile = Join-Path $dist 'out.txt' }
 "zip=$zip" | Out-File -FilePath $outFile -Append -Encoding utf8
+"sha256=$sha" | Out-File -FilePath $outFile -Append -Encoding utf8
 "version=$Version" | Out-File -FilePath $outFile -Append -Encoding utf8
