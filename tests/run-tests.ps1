@@ -141,6 +141,107 @@ Check 'защита от инъекций в строках desync' {
     if (Test-ActionLine '--lua-desync=fake:blob=x & calc') { 'строка с & прошла проверку' }
 }
 
+# ------------------------------------------------------------------------ auto-tune checks
+Section 'Автоподбор: оценка проверок'
+function TC([string]$Name, [string]$Tls, [bool]$Ok, [int]$Ms = 100, [string]$Kind = 'tls', [int]$Kbps = 0, [string]$Why = '', [bool]$Unsup = $false) {
+    [pscustomobject]@{ Name = $Name; Tls = $Tls; Kind = $Kind; Ok = $Ok; Ms = $Ms; Kbps = $Kbps; Why = $Why; Unsup = $Unsup }
+}
+function TRun([bool]$Started, $Checks) { [pscustomobject]@{ Started = $Started; Checks = @($Checks) } }
+Check 'проверка ловит «заморозку» после 16–20 КБ' {
+    $v = Get-ProbeVerdict 28 200 14336 0.2 5
+    if ($v.Ok -or $v.Why -notmatch 'застряло на 14 КБ') { return "заморозка не замечена: $($v.Why)" }
+    if (-not (Get-ProbeVerdict 0 206 65536 0.2 0.4).Ok) { return 'полные 64 КБ не засчитаны' }
+    if (-not (Get-ProbeVerdict 0 200 3000 0.2 0.3).Ok) { return 'маленькая страница целиком не засчитана' }
+    if (-not (Get-ProbeVerdict 28 200 500000 0.2 5).Ok) { return 'большая страница, которая ещё грузилась, не засчитана' }
+    if ((Get-ProbeVerdict 56 200 9000).Ok) { return 'обрыв на 9 КБ засчитан' }
+    if ((Get-ProbeVerdict 28 0 0).Ok) { return 'тайм-аут без ответа засчитан' }
+}
+Check 'скорость считается по загрузке без рукопожатия' {
+    $v = Get-ProbeVerdict 0 200 1048576 0.2 0.7
+    if ($v.Kbps -ne 2048) { return "1 МБ за 0,5 с — $($v.Kbps) КБ/с" }
+    if ((Get-ProbeVerdict 0 200 60000 0.2 0.3).Kbps -ne 0) { return 'по маленькой странице скорость не определить' }
+}
+Check 'TLS 1.3, которого нет в этой Windows, не считается провалом' {
+    $v = Get-ProbeVerdict 35 0 0 0 0 'curl: (35) schannel: AcquireCredentialsHandle failed: SEC_E_UNSUPPORTED_FUNCTION (0x80090302) - The function requested is not supported'
+    if (-not $v.Unsup) { return 'не распознано' }
+    if ((Get-ProbeVerdict 35 0 0 0 0 'curl: (35) schannel: failed to receive handshake, SSL/TLS connection failed').Unsup) { return 'сброс рукопожатия принят за «не поддерживается»' }
+    $m = Measure-Runs 'x' @(TRun $true @((TC 'A' '1.2' $true), (TC 'A' '1.3' $false 0 'tls' 0 'не поддерживается' $true)))
+    if ($m.Ok -ne 1 -or $m.Total -ne 1) { return "итог $($m.Ok)/$($m.Total), ждали 1/1" }
+}
+Check 'медленный YouTube — проваленная проверка' {
+    $m = Measure-Runs 'x' @(TRun $true @((TC 'YouTubeWeb' '1.2' $true), (TC 'YouTubeWeb' '' $true 150 'speed' 60)))
+    if ($m.Ok -ne 1 -or $m.Total -ne 2 -or $m.Kbps -ne 60) { return "итог $($m.Ok)/$($m.Total), $($m.Kbps) КБ/с" }
+    if (-not ($m.Failed -match 'скорость.*медленно')) { return 'нет причины: ' + ($m.Failed -join ', ') }
+    $m = Measure-Runs 'x' @(TRun $true @((TC 'YouTubeWeb' '1.2' $true), (TC 'YouTubeWeb' '' $true 150 'speed' 0)))
+    if ($m.Ok -ne 2) { return 'скорость не определена (маленькая страница) — это не провал' }
+}
+Check 'перепроверка: засчитывается большинство, пинг и скорость — медианы' {
+    $runs = @(
+        (TRun $true @((TC 'A' '1.2' $true 100), (TC 'A' '1.3' $false 0 'tls' 0 'застряло на 14 КБ'), (TC 'Y' '' $true 200 'speed' 3000))),
+        (TRun $true @((TC 'A' '1.2' $true 300), (TC 'A' '1.3' $true 90), (TC 'Y' '' $true 200 'speed' 2000))),
+        (TRun $true @((TC 'A' '1.2' $false 0 'tls' 0 'нет ответа'), (TC 'A' '1.3' $false 0), (TC 'Y' '' $true 200 'speed' 2500))))
+    $m = Measure-Runs 'x' $runs
+    if ($m.Ok -ne 2 -or $m.Total -ne 3) { return "итог $($m.Ok)/$($m.Total), ждали 2/3" }
+    if (@($m.Unstable) -notcontains 'A/TLS1.2') { return 'A/TLS1.2 прошла 2 из 3 — должна быть «нестабильно»' }
+    if (-not ($m.Failed -match '^A/TLS1\.3 \(застряло')) { return 'A/TLS1.3 (1 из 3): ' + ($m.Failed -join ', ') }
+    if ($m.Kbps -ne 2500 -or $m.Runs -ne 3) { return "скорость $($m.Kbps), прогонов $($m.Runs)" }
+    $m = Measure-Runs 'x' @((TRun $true @(TC 'A' '1.2' $true)), (TRun $false @()), (TRun $false @()))
+    if ($m.Ok -ne 0) { return 'стратегия не запустилась в 2 из 3 прогонов, а проверка засчитана' }
+    if ((Measure-Checks 'x' @() $false).Started) { return 'незапущенная стратегия считается запущенной' }
+}
+Check 'при равном счёте выше та, что стабильнее' {
+    $a = [pscustomobject]@{ Label = 'a'; Started = $true; Ok = 5; Ms = 100; Unstable = @('k') }
+    $b = [pscustomobject]@{ Label = 'b'; Started = $true; Ok = 5; Ms = 300; Unstable = @() }
+    $c = [pscustomobject]@{ Label = 'c'; Started = $true; Ok = 6; Ms = 900; Unstable = @() }
+    $order = (@(Sort-TuneResults @($a, $b, $c)) | ForEach-Object { $_.Label }) -join ','
+    if ($order -ne 'c,b,a') { return $order }
+}
+Check 'цели: скорость меряется на YouTube, QUIC-варианты не подбираются' {
+    $yt = @(Get-TuneTargets @('youtube') | ForEach-Object { $_ } | Where-Object { $_.Speed })
+    if ($yt.Count -ne 1 -or $yt[0].Name -ne 'YouTubeWeb') { return 'цель для скорости: ' + (($yt | ForEach-Object { $_.Name }) -join ', ') }
+    $q = @(New-TuneVariants (Join-Path $Root 'general.bat') | ForEach-Object { $_ } | Where-Object { $_.Dim -like 'quic*' })
+    if ($q.Count) { return 'есть варианты QUIC — проверки по TCP их не различают' }
+}
+Check 'подмена DNS: частные адреса, общий адрес, чужой сертификат' {
+    $tls = { param($Ip, $HostName) switch ($Ip) { '1.1.1.1' { 'valid' } '2.2.2.2' { 'invalid' } '4.4.4.4' { 'valid' } default { 'fail' } } }
+    $ans = @(
+        [pscustomobject]@{ Domain = 'discord.com'; Sys = @('195.1.1.1'); Doh = @('162.159.1.1') },
+        [pscustomobject]@{ Domain = 'www.youtube.com'; Sys = @('195.1.1.1'); Doh = @('142.250.1.1') },
+        [pscustomobject]@{ Domain = 'www.instagram.com'; Sys = @('10.0.0.5'); Doh = @('157.240.1.1') },
+        [pscustomobject]@{ Domain = 'cdn.example'; Sys = @('1.1.1.1'); Doh = @('9.9.9.9') },
+        [pscustomobject]@{ Domain = 'stub.example'; Sys = @('2.2.2.2'); Doh = @('9.9.9.8') },
+        [pscustomobject]@{ Domain = 'dead.example'; Sys = @('3.3.3.3'); Doh = @('4.4.4.4') },
+        [pscustomobject]@{ Domain = 'blocked.example'; Sys = @('3.3.3.4'); Doh = @('5.5.5.5') },
+        [pscustomobject]@{ Domain = 'same.example'; Sys = @('7.7.7.7', '8.8.8.8'); Doh = @('8.8.8.8') },
+        [pscustomobject]@{ Domain = 'nxdomain.example'; Sys = @(); Doh = @('8.8.4.4') },
+        [pscustomobject]@{ Domain = 'nodoh.example'; Sys = @('6.6.6.6'); Doh = @() })
+    $want = @{ 'discord.com' = $true; 'www.youtube.com' = $true; 'www.instagram.com' = $true; 'cdn.example' = $false; 'stub.example' = $true
+               'dead.example' = $true; 'blocked.example' = $false; 'same.example' = $false; 'nxdomain.example' = $true; 'nodoh.example' = $false }
+    $bad = @()
+    foreach ($v in @(Get-ZDnsVerdicts $ans $tls)) { if ($v.Bad -ne $want[$v.Domain]) { $bad += "$($v.Domain): $($v.State)" } }
+    if ($bad.Count) { return $bad -join '; ' }
+}
+if ($OnWindows) {
+    $gh = $null
+    try { $gh = @([Net.Dns]::GetHostAddresses('github.com') | Where-Object { $_.AddressFamily -eq 'InterNetwork' })[0].IPAddressToString } catch { }
+    $live = $null
+    if ($gh) { $live = Test-ZTlsName $gh 'github.com' }
+    if ($live -eq 'valid') {
+        Check 'сертификат: свой сайт — настоящий, чужое имя — нет' {
+            $o = Test-ZTlsName $gh 'example.invalid'
+            if ($o -eq 'valid') { return 'сертификат github.com принят для example.invalid' }
+        }
+        Check 'живая проверка curl: страница и замер скорости' {
+            $c = Invoke-TargetChecks @([pscustomobject]@{ Name = 'GitHub'; Url = 'https://github.com'; Group = 'test'; Speed = $true }) 8   # returns the array itself: no @()
+            $tls12 = @($c | Where-Object { $_.Kind -eq 'tls' -and $_.Tls -eq '1.2' })
+            if (-not $tls12.Count -or -not $tls12[0].Ok) { return 'TLS 1.2: ' + (($tls12 | ForEach-Object { "exit $($_.Exit), code $($_.Code), $($_.Why)" }) -join '; ') }
+            if ($tls12[0].Bytes -le 0) { return 'ничего не скачано' }
+            if (@($c | Where-Object { $_.Kind -eq 'speed' }).Count -ne 1) { return 'нет отдельного замера скорости' }
+            Write-Host ('        ' + (($c | ForEach-Object { "$($_.Kind)$($_.Tls): ok=$($_.Ok) $($_.Bytes) Б $($_.Ms) мс $(Format-Speed $_.Kbps) $($_.Why)" }) -join ' | '))
+        }
+    } else { Skip 'живые проверки сертификата и curl' "github.com недоступен ($live)" }
+} else { Skip 'живые проверки сертификата и curl' 'нужен curl.exe и прямой доступ в сеть (Windows)' }
+
 # ------------------------------------------------------------------------ updater
 Section 'Обновления'
 . (Join-Path $Root 'utils\updater.ps1') -LibraryOnly
@@ -160,6 +261,214 @@ Check 'режимы обновления' {
     foreach ($m in 'ask', 'auto', 'off') { Set-ZUpdateMode $m $f; $seq += Get-ZUpdateMode $f }
     if (($seq -join ',') -ne 'off,ask,auto,off') { 'последовательность ' + ($seq -join ',') }
 }
+Check 'ссылки на архив только с релизов репозитория' {
+    if (-not (Test-ZDownloadUrl 'https://github.com/SevereClaw/ZarpetP3R/releases/download/v2.0.0-p5r.9/ZarpetP3R-2.0.0-p5r.9.zip')) { return 'своя ссылка не прошла' }
+    foreach ($u in @('https://github.com/evil/ZarpetP3R/releases/download/v1/x.zip', 'https://example.com/SevereClaw/ZarpetP3R/releases/download/x.zip',
+                     'http://github.com/SevereClaw/ZarpetP3R/releases/download/v1/x.zip', 'https://github.com/SevereClaw/ZarpetP3R/releases/download/../../x.zip', '')) {
+        if (Test-ZDownloadUrl $u) { return "прошла чужая ссылка: $u" }
+    }
+}
+Check 'пути из манифеста не выходят из папки' {
+    foreach ($k in @('..\x', 'a\..\..\x', '\Windows\x', 'C:\x', '')) { if (Test-ZSafeKey $k) { return "прошёл путь: $k" } }
+    if (-not (Test-ZSafeKey 'lists\list-general.txt')) { return 'обычный путь не прошёл' }
+}
+
+# ------------------------------------------------------------------------ installing an update
+Section 'Обновление: установка архива'
+$Sep = [IO.Path]::DirectorySeparatorChar
+$TBase = Join-Path ([IO.Path]::GetTempPath()) ('zp3r-upd-' + [guid]::NewGuid().ToString('N'))
+function TPath([string]$base, [string]$key) { Join-Path $base ($key -replace '\\', $Sep) }
+function TWrite([string]$base, [string]$key, [string]$text) {
+    $p = TPath $base $key
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $p))
+    [IO.File]::WriteAllText($p, $text)
+}
+function TRead([string]$base, [string]$key) {
+    $p = TPath $base $key
+    if (Test-Path -LiteralPath $p -PathType Leaf) { return [IO.File]::ReadAllText($p) }
+    return $null
+}
+function New-TTree([string]$dir, [hashtable]$files, [switch]$Manifest) {
+    foreach ($k in $files.Keys) { TWrite $dir $k $files[$k] }
+    if ($Manifest) { TWrite $dir 'utils\manifest.txt' ((@(New-ZManifest $dir) -join "`r`n") + "`r`n") }
+}
+function New-TRelease([string]$dir, [hashtable]$files) {
+    $stage = Join-Path $dir 'ZarpetP3R-test'
+    New-TTree $stage $files -Manifest
+    $zip = Join-Path $dir 'release.zip'
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Fastest, $true)
+    [pscustomobject]@{ Zip = $zip; Digest = 'sha256:' + (Get-ZFileHash $zip) }
+}
+# an installed v1 the user has worked with: own strategies, an edited one, own ipset, update mode
+function New-TInstall([string]$dir, [hashtable]$files, [switch]$NoManifest) {
+    New-TTree $dir $files -Manifest:(-not $NoManifest)
+    TWrite $dir 'general (EDITED).bat' 'edited-by-user'
+    TWrite $dir 'general (CUSTOM my).bat' 'custom'
+    TWrite $dir 'my own.bat' 'mine'
+    TWrite $dir 'lists\ipset-all.txt' 'ipset-user'
+    TWrite $dir 'utils\check_updates.enabled' 'AUTO'
+}
+$V1 = @{
+    'service.bat' = "set `"LOCAL_VERSION=2.0.0-p5r.1`"`r`n"; 'bin\winws2.exe' = 'exe-1'; 'utils\zapret-gui.ps1' = 'gui-1'; 'utils\updater.ps1' = 'upd-1'
+    'general.bat' = 'general-1'; 'general (OLD).bat' = 'old-1'; 'general (EDITED).bat' = 'edited-1'; 'lists\ipset-all.txt' = 'ipset-1'
+    'lua\same.lua' = 'same'; 'utils\check_updates.enabled' = 'ENABLED'
+}
+$V2 = @{
+    'service.bat' = "set `"LOCAL_VERSION=2.0.0-p5r.2`"`r`n"; 'bin\winws2.exe' = 'exe-2'; 'utils\zapret-gui.ps1' = 'gui-2'; 'utils\updater.ps1' = 'upd-2'
+    'general.bat' = 'general-2'; 'lists\ipset-all.txt' = 'ipset-2'; 'lua\same.lua' = 'same'; 'lua\new.lua' = 'new-2'
+    'utils\check_updates.enabled' = 'ENABLED'
+}
+$ZUpdRetries = 2   # a locked file fails fast in tests
+try {
+    $rel = New-TRelease (Join-Path $TBase 'rel') $V2
+    $r1 = Join-Path $TBase 'root1'
+    New-TInstall $r1 $V1
+
+    Check 'без контрольной суммы — отказ, файлы не тронуты' {
+        $threw = $false
+        try { $null = Install-ZUpdatePackage -Root $r1 -ZipPath $rel.Zip -Digest '' -NoServiceStop } catch { $threw = $true }
+        if (-not $threw) { return 'архив без SHA-256 установился' }
+        if ((TRead $r1 'utils\zapret-gui.ps1') -ne 'gui-1') { return 'файлы изменились' }
+        $threw = $false
+        try { $null = Invoke-ZarpetUpdateFiles $r1 'https://github.com/SevereClaw/ZarpetP3R/releases/download/v9/x.zip' '' } catch { $threw = ($_.Exception.Message -match 'SHA-256') }
+        if (-not $threw) { return 'Invoke-ZarpetUpdateFiles не отказал до скачивания' }
+    }
+    Check 'чужая контрольная сумма — отказ, файлы не тронуты' {
+        $threw = $false
+        try { $null = Install-ZUpdatePackage -Root $r1 -ZipPath $rel.Zip -Digest ('sha256:' + ('0' * 64)) -NoServiceStop } catch { $threw = $true }
+        if (-not $threw) { return 'архив с неверной SHA-256 установился' }
+        if ((TRead $r1 'bin\winws2.exe') -ne 'exe-1') { return 'файлы изменились' }
+    }
+    Check 'установка: замена, свои файлы и настройки на месте' {
+        $res = Install-ZUpdatePackage -Root $r1 -ZipPath $rel.Zip -Digest $rel.Digest -NoServiceStop
+        if (-not $res.Ok) { return 'не установилось: ' + $res.Log }
+        if ((Get-ZLocalVersion $r1) -ne '2.0.0-p5r.2') { return 'версия ' + (Get-ZLocalVersion $r1) }
+        foreach ($p in @(@('bin\winws2.exe', 'exe-2'), @('utils\zapret-gui.ps1', 'gui-2'), @('general.bat', 'general-2'), @('lua\new.lua', 'new-2'),
+                         @('general (EDITED).bat', 'edited-by-user'), @('general (CUSTOM my).bat', 'custom'), @('my own.bat', 'mine'),
+                         @('lists\ipset-all.txt', 'ipset-user'), @('utils\check_updates.enabled', 'AUTO'))) {
+            $t = TRead $r1 $p[0]
+            if ($t -ne $p[1]) { return "$($p[0]): '$t', ждали '$($p[1])'" }
+        }
+        if ($null -ne (TRead $r1 'general (OLD).bat')) { return 'не удалена стратегия, убранная из релиза' }
+        if ((TRead $r1 'utils\manifest.txt') -notmatch 'lua\\new\.lua') { return 'манифест не обновился' }
+        $b = Get-ZBackupInfo $r1
+        if (-not $b -or $b.From -ne '2.0.0-p5r.1' -or $b.To -ne '2.0.0-p5r.2' -or -not $b.Usable) { return 'нет резервной копии прошлой версии' }
+    }
+    Check 'повторная установка той же версии ничего не трогает' {
+        $res = Install-ZUpdatePackage -Root $r1 -ZipPath $rel.Zip -Digest $rel.Digest -NoServiceStop
+        if (-not $res.Ok -or $res.Log -notmatch 'уже совпадают') { return $res.Log }
+        if (-not (Get-ZBackupInfo $r1)) { return 'пропала резервная копия' }
+    }
+    Check 'откат к прошлой версии' {
+        $res = Invoke-ZRollback -Root $r1 -NoServiceStop
+        if (-not $res.Ok) { return 'не откатилось: ' + $res.Log }
+        foreach ($p in @(@('bin\winws2.exe', 'exe-1'), @('utils\zapret-gui.ps1', 'gui-1'), @('general.bat', 'general-1'), @('general (OLD).bat', 'old-1'),
+                         @('general (EDITED).bat', 'edited-by-user'), @('my own.bat', 'mine'), @('lists\ipset-all.txt', 'ipset-user'))) {
+            $t = TRead $r1 $p[0]
+            if ($t -ne $p[1]) { return "$($p[0]): '$t', ждали '$($p[1])'" }
+        }
+        if ($null -ne (TRead $r1 'lua\new.lua')) { return 'не убран файл, добавленный обновлением' }
+        if ((Get-ZLocalVersion $r1) -ne '2.0.0-p5r.1') { return 'версия ' + (Get-ZLocalVersion $r1) }
+        if (Get-ZBackupInfo $r1) { return 'резервная копия осталась' }
+        if (-not (Test-ZVersionSkipped '2.0.0-p5r.2' $r1)) { return 'откаченная версия не пропускается' }
+        if (Test-ZVersionSkipped '2.0.0-p5r.3' $r1) { return 'пропускается и следующая версия' }
+    }
+    Check 'после отката обновление вручную снова работает' {
+        $res = Install-ZUpdatePackage -Root $r1 -ZipPath $rel.Zip -Digest $rel.Digest -NoServiceStop
+        if (-not $res.Ok -or (Get-ZLocalVersion $r1) -ne '2.0.0-p5r.2') { return $res.Log }
+        if (Get-ZSkippedVersion $r1) { return 'отметка о пропуске не снята' }
+    }
+
+    Check 'сбой посреди обновления — всё возвращается' {
+        $r2 = Join-Path $TBase 'root2'
+        New-TInstall $r2 $V1
+        $bad = $V2.Clone(); $bad['utils\zzz.txt'] = 'last'
+        $relBad = New-TRelease (Join-Path $TBase 'relbad') $bad
+        [void][IO.Directory]::CreateDirectory((TPath $r2 'utils\zzz.txt'))   # a folder where a file must go: the copy fails
+        $res = Install-ZUpdatePackage -Root $r2 -ZipPath $relBad.Zip -Digest $relBad.Digest -NoServiceStop
+        if ($res.Ok) { return 'обновление прошло, хотя файл не записать' }
+        if (-not $res.RolledBack) { return 'не откатилось: ' + $res.Log }
+        foreach ($p in @(@('bin\winws2.exe', 'exe-1'), @('utils\zapret-gui.ps1', 'gui-1'), @('general.bat', 'general-1'), @('general (OLD).bat', 'old-1'))) {
+            $t = TRead $r2 $p[0]
+            if ($t -ne $p[1]) { return "$($p[0]): '$t', ждали '$($p[1])'" }
+        }
+        if ((Get-ZLocalVersion $r2) -ne '2.0.0-p5r.1') { return 'версия ' + (Get-ZLocalVersion $r2) }
+        if ($null -ne (TRead $r2 'lua\new.lua')) { return 'остался новый файл' }
+        if (Test-Path -LiteralPath (TPath $r2 'utils\backup.new')) { return 'осталась временная резервная копия' }
+    }
+    if ($OnWindows) {
+        Check 'занятый файл — обновление отменяется' {
+            $r3 = Join-Path $TBase 'root3'
+            New-TInstall $r3 $V1
+            $lock = [IO.File]::Open((TPath $r3 'utils\zapret-gui.ps1'), 'Open', 'ReadWrite', 'None')
+            try { $res = Install-ZUpdatePackage -Root $r3 -ZipPath $rel.Zip -Digest $rel.Digest -NoServiceStop } finally { $lock.Close() }
+            if ($res.Ok -or -not $res.RolledBack) { return $res.Log }
+            if ((TRead $r3 'bin\winws2.exe') -ne 'exe-1' -or (Get-ZLocalVersion $r3) -ne '2.0.0-p5r.1') { return 'файлы не вернулись' }
+        }
+    } else { Skip 'занятый файл' 'блокировки файлов есть только в Windows' }
+    Check 'без манифеста прошлой версии ничего не удаляется' {
+        $r4 = Join-Path $TBase 'root4'
+        New-TInstall $r4 $V1 -NoManifest
+        $res = Install-ZUpdatePackage -Root $r4 -ZipPath $rel.Zip -Digest $rel.Digest -NoServiceStop
+        if (-not $res.Ok) { return $res.Log }
+        if ((TRead $r4 'general (OLD).bat') -ne 'old-1' -or (TRead $r4 'my own.bat') -ne 'mine') { return 'удалены файлы без манифеста' }
+        if ((TRead $r4 'bin\winws2.exe') -ne 'exe-2') { return 'не обновилось' }
+    }
+} finally {
+    $ZUpdRetries = 6
+    Remove-Item -LiteralPath $TBase -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# ------------------------------------------------------------------------ folder permissions
+Section 'Права на папку'
+$IsAdmin = $false
+if ($OnWindows) { $IsAdmin = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
+if ($OnWindows) {
+    Check 'корень диска и папки профиля не закрываются' {
+        if (-not (Test-ZProtectableRoot ($env:SystemDrive + '\'))) { return "можно закрыть $($env:SystemDrive)\" }
+        if (-not (Test-ZProtectableRoot (Join-Path $env:USERPROFILE 'Desktop'))) { return 'можно закрыть рабочий стол' }
+        if (-not (Test-ZProtectableRoot $env:USERPROFILE)) { return 'можно закрыть папку профиля' }
+    }
+} else { Skip 'корень диска и папки профиля' 'не Windows' }
+if ($OnWindows -and $IsAdmin) {
+    # do not rely on who owns TEMP (on CI it is the built-in Administrator, which counts as trusted):
+    # give Authenticated Users full control of the parent, so the folder is writable and can be renamed
+    $AclParent = Join-Path ([IO.Path]::GetTempPath()) ('zp3r-acl-' + [guid]::NewGuid().ToString('N'))
+    $AclDir = Join-Path $AclParent 'zapret'
+    try {
+        TWrite $AclDir 'service.bat' 'x'; TWrite $AclDir 'bin\winws2.exe' 'x'; TWrite $AclDir 'utils\updater.ps1' 'x'
+        $null = & icacls.exe $AclParent /grant '*S-1-5-11:(OI)(CI)F' 2>&1
+        Check 'папка, открытая всем: проблемы и ненадёжное место' {
+            $fp = @(Get-ZFolderProblems $AclDir)
+            if (-not $fp.Count) { return 'проблем не найдено, хотя писать может любой пользователь' }
+            if (-not @($fp | Where-Object { $_ -match 'S-1-5-11|Authenticated|Прошедшие' }).Count) { return 'не назван виновник: ' + ($fp -join '; ') }
+            if (-not @(Get-ZLocationProblems $AclDir).Count) { return 'папку, которую любой может переименовать, считает надёжным местом' }
+            $threw = $false
+            try { Assert-ZSafeLocation $AclDir } catch { $threw = $true }
+            if (-not $threw) { return 'Assert-ZSafeLocation пропустил ненадёжное место' }
+        }
+        Check 'Protect-ZFolder закрывает запись' {
+            $null = Protect-ZFolder $AclDir
+            $left = @(Get-ZFolderProblems $AclDir)
+            if ($left.Count) { return 'осталось: ' + ($left -join '; ') }
+            $acl = Get-Acl -LiteralPath (TPath $AclDir 'utils\updater.ps1')
+            if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544') { return 'владелец файла не Администраторы' }
+            # the parent is still open: the folder itself can still be swapped
+            if (-not @(Get-ZLocationProblems $AclDir).Count) { return 'место стало надёжным, хотя родитель открыт всем' }
+        }
+        $sys = $env:SystemDrive + '\'
+        $loc = @(Get-ZLocationProblems (Join-Path $sys 'zapret'))
+        Write-Host ('        место ' + $sys + 'zapret: ' + $(if ($loc.Count) { $loc -join '; ' } else { 'надёжное' }))
+    } finally { Remove-Item -LiteralPath $AclParent -Recurse -Force -ErrorAction SilentlyContinue }
+} else { Skip 'проверка и закрытие прав' 'нужны Windows и права администратора' }
+
+# ------------------------------------------------------------------------ release lookup without the API
+Section 'Поиск релиза без GitHub API'
+$tag = $null; $tagErr = $null
+try { $tag = Get-ZLatestTag } catch { $tagErr = $_.Exception.Message }
+if ($tagErr) { Skip 'тег со страницы релизов' "нет ответа: $tagErr" }
+else { Check "тег последнего релиза со страницы релизов ($tag)" { if ($tag -notmatch '^v\d+\.\d+\.\d+[a-z]*-p5r\.\d+$') { "тег: $tag" } } }
 
 # ------------------------------------------------------------------------ presets & sounds
 Section 'Пресеты и звуки'
