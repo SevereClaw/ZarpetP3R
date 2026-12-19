@@ -331,15 +331,21 @@ if ($OnWindows) {
     }
 } else { Skip 'корень диска и папки профиля' 'не Windows' }
 if ($OnWindows -and $IsAdmin) {
-    $AclDir = Join-Path ([IO.Path]::GetTempPath()) ('zp3r-acl-' + [guid]::NewGuid().ToString('N'))
+    # do not rely on who owns TEMP (on CI it is the built-in Administrator, which counts as trusted):
+    # give Authenticated Users full control of the parent, so the folder is writable and can be renamed
+    $AclParent = Join-Path ([IO.Path]::GetTempPath()) ('zp3r-acl-' + [guid]::NewGuid().ToString('N'))
+    $AclDir = Join-Path $AclParent 'zapret'
     try {
         TWrite $AclDir 'service.bat' 'x'; TWrite $AclDir 'bin\winws2.exe' 'x'; TWrite $AclDir 'utils\updater.ps1' 'x'
-        Check 'папка в TEMP: открыта для записи и лежит в ненадёжном месте' {
-            if (-not @(Get-ZFolderProblems $AclDir).Count) { return 'проблем не найдено, хотя папка пользователя' }
-            if (-not @(Get-ZLocationProblems $AclDir).Count) { return 'TEMP профиля считается надёжным местом' }
+        $null = & icacls.exe $AclParent /grant '*S-1-5-11:(OI)(CI)F' 2>&1
+        Check 'папка, открытая всем: проблемы и ненадёжное место' {
+            $fp = @(Get-ZFolderProblems $AclDir)
+            if (-not $fp.Count) { return 'проблем не найдено, хотя писать может любой пользователь' }
+            if (-not @($fp | Where-Object { $_ -match 'S-1-5-11|Authenticated|Прошедшие' }).Count) { return 'не назван виновник: ' + ($fp -join '; ') }
+            if (-not @(Get-ZLocationProblems $AclDir).Count) { return 'папку, которую любой может переименовать, считает надёжным местом' }
             $threw = $false
             try { Assert-ZSafeLocation $AclDir } catch { $threw = $true }
-            if (-not $threw) { return 'Assert-ZSafeLocation пропустил TEMP' }
+            if (-not $threw) { return 'Assert-ZSafeLocation пропустил ненадёжное место' }
         }
         Check 'Protect-ZFolder закрывает запись' {
             $null = Protect-ZFolder $AclDir
@@ -347,11 +353,13 @@ if ($OnWindows -and $IsAdmin) {
             if ($left.Count) { return 'осталось: ' + ($left -join '; ') }
             $acl = Get-Acl -LiteralPath (TPath $AclDir 'utils\updater.ps1')
             if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544') { return 'владелец файла не Администраторы' }
+            # the parent is still open: the folder itself can still be swapped
+            if (-not @(Get-ZLocationProblems $AclDir).Count) { return 'место стало надёжным, хотя родитель открыт всем' }
         }
         $sys = $env:SystemDrive + '\'
         $loc = @(Get-ZLocationProblems (Join-Path $sys 'zapret'))
         Write-Host ('        место ' + $sys + 'zapret: ' + $(if ($loc.Count) { $loc -join '; ' } else { 'надёжное' }))
-    } finally { Remove-Item -LiteralPath $AclDir -Recurse -Force -ErrorAction SilentlyContinue }
+    } finally { Remove-Item -LiteralPath $AclParent -Recurse -Force -ErrorAction SilentlyContinue }
 } else { Skip 'проверка и закрытие прав' 'нужны Windows и права администратора' }
 
 # ------------------------------------------------------------------------ release lookup without the API

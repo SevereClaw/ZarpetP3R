@@ -242,7 +242,10 @@ function Get-ZTreeFiles([string]$Dir) {
     $list | Sort-Object Key
 }
 
-function Get-ZFileHash([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+function Get-ZFileHash([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() }
+
+# hash, or $null when the file cannot be read right now (opened without sharing by another program)
+function Get-ZFileHashOrNull([string]$Path) { try { Get-ZFileHash $Path } catch { $null } }
 
 # lines "<sha256>  <key>" for every file of a release folder
 function New-ZManifest([string]$Dir) {
@@ -355,8 +358,10 @@ function Install-ZUpdatePackage {
             $dst = Join-ZPath $Root $f.Key
             $exists = Test-Path -LiteralPath $dst -PathType Leaf
             if ($exists -and ($ZUpdPreserve -contains $f.Key)) { continue }
-            if ($exists -and (Get-Item -LiteralPath $dst -Force).Length -eq $f.Length -and (Get-ZFileHash $dst) -eq (Get-ZFileHash $f.Path)) {
-                continue  # unchanged: no need to touch it (it may be open by a running program)
+            # unchanged: no need to touch it (it may be open by a running program);
+            # a file that cannot be read counts as changed: replacing it then fails and everything is put back
+            if ($exists -and (Get-Item -LiteralPath $dst -Force).Length -eq $f.Length -and (Get-ZFileHashOrNull $dst) -eq (Get-ZFileHash $f.Path)) {
+                continue
             }
             $plan.Add([pscustomobject]@{ Kind = 'copy'; Key = $f.Key; Src = $f.Path; Dst = $dst; Existed = $exists; BackedUp = $false })
         }
@@ -365,7 +370,9 @@ function Install-ZUpdatePackage {
                 if ($newKeys.Contains($k) -or ($ZUpdPreserve -contains $k) -or ($ZUpdKeep -contains $k)) { continue }
                 $dst = Join-ZPath $Root $k
                 if (-not (Test-Path -LiteralPath $dst -PathType Leaf)) { continue }
-                if ((Get-ZFileHash $dst) -ne $old[$k]) { $log.Add("Оставлен, вы его меняли: $k"); continue }
+                $h = Get-ZFileHashOrNull $dst
+                if (-not $h) { $log.Add("Оставлен, файл занят другой программой: $k"); continue }
+                if ($h -ne $old[$k]) { $log.Add("Оставлен, вы его меняли: $k"); continue }
                 $plan.Add([pscustomobject]@{ Kind = 'delete'; Key = $k; Src = $null; Dst = $dst; Existed = $true; BackedUp = $false })
             }
         } else {
