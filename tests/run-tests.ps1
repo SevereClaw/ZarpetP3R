@@ -141,6 +141,107 @@ Check 'защита от инъекций в строках desync' {
     if (Test-ActionLine '--lua-desync=fake:blob=x & calc') { 'строка с & прошла проверку' }
 }
 
+# ------------------------------------------------------------------------ auto-tune checks
+Section 'Автоподбор: оценка проверок'
+function TC([string]$Name, [string]$Tls, [bool]$Ok, [int]$Ms = 100, [string]$Kind = 'tls', [int]$Kbps = 0, [string]$Why = '', [bool]$Unsup = $false) {
+    [pscustomobject]@{ Name = $Name; Tls = $Tls; Kind = $Kind; Ok = $Ok; Ms = $Ms; Kbps = $Kbps; Why = $Why; Unsup = $Unsup }
+}
+function TRun([bool]$Started, $Checks) { [pscustomobject]@{ Started = $Started; Checks = @($Checks) } }
+Check 'проверка ловит «заморозку» после 16–20 КБ' {
+    $v = Get-ProbeVerdict 28 200 14336 0.2 5
+    if ($v.Ok -or $v.Why -notmatch 'застряло на 14 КБ') { return "заморозка не замечена: $($v.Why)" }
+    if (-not (Get-ProbeVerdict 0 206 65536 0.2 0.4).Ok) { return 'полные 64 КБ не засчитаны' }
+    if (-not (Get-ProbeVerdict 0 200 3000 0.2 0.3).Ok) { return 'маленькая страница целиком не засчитана' }
+    if (-not (Get-ProbeVerdict 28 200 500000 0.2 5).Ok) { return 'большая страница, которая ещё грузилась, не засчитана' }
+    if ((Get-ProbeVerdict 56 200 9000).Ok) { return 'обрыв на 9 КБ засчитан' }
+    if ((Get-ProbeVerdict 28 0 0).Ok) { return 'тайм-аут без ответа засчитан' }
+}
+Check 'скорость считается по загрузке без рукопожатия' {
+    $v = Get-ProbeVerdict 0 200 1048576 0.2 0.7
+    if ($v.Kbps -ne 2048) { return "1 МБ за 0,5 с — $($v.Kbps) КБ/с" }
+    if ((Get-ProbeVerdict 0 200 60000 0.2 0.3).Kbps -ne 0) { return 'по маленькой странице скорость не определить' }
+}
+Check 'TLS 1.3, которого нет в этой Windows, не считается провалом' {
+    $v = Get-ProbeVerdict 35 0 0 0 0 'curl: (35) schannel: AcquireCredentialsHandle failed: SEC_E_UNSUPPORTED_FUNCTION (0x80090302) - The function requested is not supported'
+    if (-not $v.Unsup) { return 'не распознано' }
+    if ((Get-ProbeVerdict 35 0 0 0 0 'curl: (35) schannel: failed to receive handshake, SSL/TLS connection failed').Unsup) { return 'сброс рукопожатия принят за «не поддерживается»' }
+    $m = Measure-Runs 'x' @(TRun $true @((TC 'A' '1.2' $true), (TC 'A' '1.3' $false 0 'tls' 0 'не поддерживается' $true)))
+    if ($m.Ok -ne 1 -or $m.Total -ne 1) { return "итог $($m.Ok)/$($m.Total), ждали 1/1" }
+}
+Check 'медленный YouTube — проваленная проверка' {
+    $m = Measure-Runs 'x' @(TRun $true @((TC 'YouTubeWeb' '1.2' $true), (TC 'YouTubeWeb' '' $true 150 'speed' 60)))
+    if ($m.Ok -ne 1 -or $m.Total -ne 2 -or $m.Kbps -ne 60) { return "итог $($m.Ok)/$($m.Total), $($m.Kbps) КБ/с" }
+    if (-not ($m.Failed -match 'скорость.*медленно')) { return 'нет причины: ' + ($m.Failed -join ', ') }
+    $m = Measure-Runs 'x' @(TRun $true @((TC 'YouTubeWeb' '1.2' $true), (TC 'YouTubeWeb' '' $true 150 'speed' 0)))
+    if ($m.Ok -ne 2) { return 'скорость не определена (маленькая страница) — это не провал' }
+}
+Check 'перепроверка: засчитывается большинство, пинг и скорость — медианы' {
+    $runs = @(
+        (TRun $true @((TC 'A' '1.2' $true 100), (TC 'A' '1.3' $false 0 'tls' 0 'застряло на 14 КБ'), (TC 'Y' '' $true 200 'speed' 3000))),
+        (TRun $true @((TC 'A' '1.2' $true 300), (TC 'A' '1.3' $true 90), (TC 'Y' '' $true 200 'speed' 2000))),
+        (TRun $true @((TC 'A' '1.2' $false 0 'tls' 0 'нет ответа'), (TC 'A' '1.3' $false 0), (TC 'Y' '' $true 200 'speed' 2500))))
+    $m = Measure-Runs 'x' $runs
+    if ($m.Ok -ne 2 -or $m.Total -ne 3) { return "итог $($m.Ok)/$($m.Total), ждали 2/3" }
+    if (@($m.Unstable) -notcontains 'A/TLS1.2') { return 'A/TLS1.2 прошла 2 из 3 — должна быть «нестабильно»' }
+    if (-not ($m.Failed -match '^A/TLS1\.3 \(застряло')) { return 'A/TLS1.3 (1 из 3): ' + ($m.Failed -join ', ') }
+    if ($m.Kbps -ne 2500 -or $m.Runs -ne 3) { return "скорость $($m.Kbps), прогонов $($m.Runs)" }
+    $m = Measure-Runs 'x' @((TRun $true @(TC 'A' '1.2' $true)), (TRun $false @()), (TRun $false @()))
+    if ($m.Ok -ne 0) { return 'стратегия не запустилась в 2 из 3 прогонов, а проверка засчитана' }
+    if ((Measure-Checks 'x' @() $false).Started) { return 'незапущенная стратегия считается запущенной' }
+}
+Check 'при равном счёте выше та, что стабильнее' {
+    $a = [pscustomobject]@{ Label = 'a'; Started = $true; Ok = 5; Ms = 100; Unstable = @('k') }
+    $b = [pscustomobject]@{ Label = 'b'; Started = $true; Ok = 5; Ms = 300; Unstable = @() }
+    $c = [pscustomobject]@{ Label = 'c'; Started = $true; Ok = 6; Ms = 900; Unstable = @() }
+    $order = (@(Sort-TuneResults @($a, $b, $c)) | ForEach-Object { $_.Label }) -join ','
+    if ($order -ne 'c,b,a') { return $order }
+}
+Check 'цели: скорость меряется на YouTube, QUIC-варианты не подбираются' {
+    $yt = @(Get-TuneTargets @('youtube') | ForEach-Object { $_ } | Where-Object { $_.Speed })
+    if ($yt.Count -ne 1 -or $yt[0].Name -ne 'YouTubeWeb') { return 'цель для скорости: ' + (($yt | ForEach-Object { $_.Name }) -join ', ') }
+    $q = @(New-TuneVariants (Join-Path $Root 'general.bat') | ForEach-Object { $_ } | Where-Object { $_.Dim -like 'quic*' })
+    if ($q.Count) { return 'есть варианты QUIC — проверки по TCP их не различают' }
+}
+Check 'подмена DNS: частные адреса, общий адрес, чужой сертификат' {
+    $tls = { param($Ip, $HostName) switch ($Ip) { '1.1.1.1' { 'valid' } '2.2.2.2' { 'invalid' } '4.4.4.4' { 'valid' } default { 'fail' } } }
+    $ans = @(
+        [pscustomobject]@{ Domain = 'discord.com'; Sys = @('195.1.1.1'); Doh = @('162.159.1.1') },
+        [pscustomobject]@{ Domain = 'www.youtube.com'; Sys = @('195.1.1.1'); Doh = @('142.250.1.1') },
+        [pscustomobject]@{ Domain = 'www.instagram.com'; Sys = @('10.0.0.5'); Doh = @('157.240.1.1') },
+        [pscustomobject]@{ Domain = 'cdn.example'; Sys = @('1.1.1.1'); Doh = @('9.9.9.9') },
+        [pscustomobject]@{ Domain = 'stub.example'; Sys = @('2.2.2.2'); Doh = @('9.9.9.8') },
+        [pscustomobject]@{ Domain = 'dead.example'; Sys = @('3.3.3.3'); Doh = @('4.4.4.4') },
+        [pscustomobject]@{ Domain = 'blocked.example'; Sys = @('3.3.3.4'); Doh = @('5.5.5.5') },
+        [pscustomobject]@{ Domain = 'same.example'; Sys = @('7.7.7.7', '8.8.8.8'); Doh = @('8.8.8.8') },
+        [pscustomobject]@{ Domain = 'nxdomain.example'; Sys = @(); Doh = @('8.8.4.4') },
+        [pscustomobject]@{ Domain = 'nodoh.example'; Sys = @('6.6.6.6'); Doh = @() })
+    $want = @{ 'discord.com' = $true; 'www.youtube.com' = $true; 'www.instagram.com' = $true; 'cdn.example' = $false; 'stub.example' = $true
+               'dead.example' = $true; 'blocked.example' = $false; 'same.example' = $false; 'nxdomain.example' = $true; 'nodoh.example' = $false }
+    $bad = @()
+    foreach ($v in @(Get-ZDnsVerdicts $ans $tls)) { if ($v.Bad -ne $want[$v.Domain]) { $bad += "$($v.Domain): $($v.State)" } }
+    if ($bad.Count) { return $bad -join '; ' }
+}
+if ($OnWindows) {
+    $gh = $null
+    try { $gh = @([Net.Dns]::GetHostAddresses('github.com') | Where-Object { $_.AddressFamily -eq 'InterNetwork' })[0].IPAddressToString } catch { }
+    $live = $null
+    if ($gh) { $live = Test-ZTlsName $gh 'github.com' }
+    if ($live -eq 'valid') {
+        Check 'сертификат: свой сайт — настоящий, чужое имя — нет' {
+            $o = Test-ZTlsName $gh 'example.invalid'
+            if ($o -eq 'valid') { return 'сертификат github.com принят для example.invalid' }
+        }
+        Check 'живая проверка curl: страница и замер скорости' {
+            $c = @(Invoke-TargetChecks @([pscustomobject]@{ Name = 'GitHub'; Url = 'https://github.com'; Group = 'test'; Speed = $true }) 8)
+            $tls12 = @($c | Where-Object { $_.Kind -eq 'tls' -and $_.Tls -eq '1.2' })
+            if (-not $tls12.Count -or -not $tls12[0].Ok) { return 'TLS 1.2: ' + (($tls12 | ForEach-Object { "exit $($_.Exit), code $($_.Code), $($_.Why)" }) -join '; ') }
+            if ($tls12[0].Bytes -le 0) { return 'ничего не скачано' }
+            if (@($c | Where-Object { $_.Kind -eq 'speed' }).Count -ne 1) { return 'нет отдельного замера скорости' }
+            Write-Host ('        ' + (($c | ForEach-Object { "$($_.Kind)$($_.Tls): ok=$($_.Ok) $($_.Bytes) Б $($_.Ms) мс $(Format-Speed $_.Kbps) $($_.Why)" }) -join ' | '))
+        }
+    } else { Skip 'живые проверки сертификата и curl' "github.com недоступен ($live)" }
+} else { Skip 'живые проверки сертификата и curl' 'нужен curl.exe и прямой доступ в сеть (Windows)' }
+
 # ------------------------------------------------------------------------ updater
 Section 'Обновления'
 . (Join-Path $Root 'utils\updater.ps1') -LibraryOnly

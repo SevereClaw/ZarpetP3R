@@ -669,7 +669,7 @@ $xaml = @'
                 <WrapPanel x:Name="TuneTargets"/>
               </StackPanel>
               <Grid Grid.Row="2" Margin="0,6,12,6">
-                <TextBlock x:Name="TuneStatus" Text="Подбор проверяет стратегии по очереди: запускает, открывает сайты по TLS 1.2 и 1.3 и считает, сколько открылось." Style="{StaticResource Hint}" Margin="0,0,0,14"/>
+                <TextBlock x:Name="TuneStatus" Text="Подбор проверяет стратегии по очереди: запускает, скачивает начало каждого сайта по TLS 1.2 и 1.3 (так видна и «заморозка» после 16–20 КБ), замеряет скорость YouTube и считает, что прошло. Лучшие три перепроверяет ещё дважды. Звонки Discord и QUIC (UDP) не проверяются." Style="{StaticResource Hint}" Margin="0,0,0,14"/>
                 <Grid Height="8" VerticalAlignment="Bottom" x:Name="TuneBarHost">
                   <Rectangle Fill="#1F0B0B0B"/>
                   <Rectangle x:Name="TuneBar" Fill="#E1121A" HorizontalAlignment="Left" Width="0"/>
@@ -1140,7 +1140,7 @@ $xaml = @'
               <Viewbox MaxWidth="290" StretchDirection="DownOnly" HorizontalAlignment="Center">
                 <TextBlock x:Name="ResBestName" Text="" FontFamily="Arial Black" FontSize="22" Foreground="#0B0B0B"/>
               </Viewbox>
-              <TextBlock x:Name="ResBestStats" Text="" FontFamily="Consolas" FontSize="14" Foreground="#55524D" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+              <TextBlock x:Name="ResBestStats" Text="" FontFamily="Consolas" FontSize="14" Foreground="#55524D" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,4,0,0"/>
             </StackPanel>
             <StackPanel Grid.Column="1" Margin="24,0,0,0">
               <StackPanel x:Name="ResRows"/>
@@ -2417,6 +2417,17 @@ $script:TuneShown = 0
 $script:TuneNotes = 0
 $script:TuneStarted = $null
 
+# what a result row shows on hover: failures with reasons, unstable checks, YouTube speed, runs
+function Get-TuneTip($r) {
+    $tip = @()
+    if ($r.Failed -and @($r.Failed).Count) { $tip += 'Не прошли: ' + ($r.Failed -join ', ') }
+    if ($r.PSObject.Properties['Unstable'] -and @($r.Unstable).Count) { $tip += 'Нестабильно: ' + ($r.Unstable -join ', ') }
+    if ($r.PSObject.Properties['Kbps'] -and $r.Kbps -gt 0) { $tip += 'Скорость YouTube: ' + (Format-Speed $r.Kbps) }
+    if ($r.PSObject.Properties['Runs'] -and $r.Runs -gt 1) { $tip += "Проверено $($r.Runs) раза, засчитано то, что прошло в большинстве" }
+    if ($tip.Count) { return ($tip -join "`n") }
+    return $null
+}
+
 function New-TuneRow($r, [int]$rank, [bool]$best) {
     $g = New-Object System.Windows.Controls.Grid
     $g.Margin = '0,2,0,2'
@@ -2442,7 +2453,7 @@ function New-TuneRow($r, [int]$rank, [bool]$best) {
     $t1 = New-Object System.Windows.Controls.TextBlock
     $t1.Text = $r.Label; $t1.FontWeight = [System.Windows.FontWeights]::Bold; $t1.FontSize = 13.5; $t1.Foreground = $fg
     $t1.VerticalAlignment = 'Center'; $t1.TextTrimming = 'CharacterEllipsis'; $t1.Margin = '6,3,6,3'
-    if ($r.Failed -and $r.Failed.Count) { $t1.ToolTip = 'Не открылись: ' + ($r.Failed -join ', ') }
+    $t1.ToolTip = Get-TuneTip $r
     $bar = New-Object System.Windows.Controls.Grid
     $bar.Height = 10; $bar.Margin = '0,0,10,0'; $bar.VerticalAlignment = 'Center'
     $track = New-Object System.Windows.Shapes.Rectangle; $track.Fill = $(if ($best) { $BrushGray } else { New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(0x26, 0x0B, 0x0B, 0x0B)) })
@@ -2513,14 +2524,17 @@ function Start-Tune([string[]]$AutoGroups = $null, [int]$AutoCurrentOk = -1, $Se
         $ui.TuneRows.Children.Clear()
         if ($res.Baseline) {
             $b = $res.Baseline
-            $null = $ui.TuneRows.Children.Add((New-TuneRow ([pscustomobject]@{ Label = 'без обхода (для сравнения)'; Ok = $b.Ok; Total = $b.Total; Ms = $b.Ms; Started = $true; Failed = $b.Failed }) 0 $false))
+            $null = $ui.TuneRows.Children.Add((New-TuneRow ([pscustomobject]@{ Label = 'без обхода (для сравнения)'; Ok = $b.Ok; Total = $b.Total; Ms = $b.Ms; Kbps = $b.Kbps; Started = $true; Failed = $b.Failed }) 0 $false))
         }
         $rank = 0
         foreach ($r in $res.Sorted) { $rank++; $null = $ui.TuneRows.Children.Add((New-TuneRow $r $rank ($rank -eq 1))) }
         $ui.TuneBar.Width = $ui.TuneBarHost.ActualWidth
         if ($res.Best) {
-            $ui.TuneStatus.Text = "Лучший вариант: $($res.Best.Label) — $($res.Best.Ok)/$($res.Best.Total), $($res.Best.Ms) мс. Отчёт: $(Split-Path -Leaf $res.Report)"
-            Write-Log "Автоподбор: лучший — $($res.Best.Label) ($($res.Best.Ok)/$($res.Best.Total), $($res.Best.Ms) мс). Отчёт: $($res.Report)"
+            $sp = Format-Speed $res.Best.Kbps; if ($sp) { $sp = ", YouTube $sp" }
+            $ui.TuneStatus.Text = "Лучший вариант: $($res.Best.Label) — $($res.Best.Ok)/$($res.Best.Total), $($res.Best.Ms) мс$sp. Звонки Discord (UDP) подбор не проверял. Отчёт: $(Split-Path -Leaf $res.Report)"
+            Write-Log "Автоподбор: лучший — $($res.Best.Label) ($($res.Best.Ok)/$($res.Best.Total), $($res.Best.Ms) мс$sp). Отчёт: $($res.Report)"
+            if (@($res.Best.Failed).Count) { Write-Log ('Не прошли: ' + ($res.Best.Failed -join ', ')) }
+            Write-Log $ZTcpOnlyNote
             if ($res.Cancelled -or $ctx.Auto -or -not $window.IsVisible) {
                 if ($res.Cancelled) { Show-Toast 'ОСТАНОВЛЕНО' "лучший пока: $($res.Best.Label)" } else { Show-Toast 'НАЙДЕНО!' $res.Best.Label }
             }
@@ -2744,7 +2758,7 @@ function New-ResultRow($r, [int]$place) {
     $name = New-Object System.Windows.Controls.TextBlock
     $name.Text = $r.Label; $name.FontFamily = 'Arial Black'; $name.FontSize = 14; $name.Foreground = $fg
     $name.VerticalAlignment = 'Center'; $name.TextTrimming = 'CharacterEllipsis'; $name.Margin = '10,0,6,0'
-    if ($r.Failed -and $r.Failed.Count) { $name.ToolTip = 'Не открылись: ' + ($r.Failed -join ', ') }
+    $name.ToolTip = Get-TuneTip $r
     [System.Windows.Controls.Grid]::SetColumn($name, 2)
     $st = New-Object System.Windows.Controls.TextBlock
     if ($r.Started) { $st.Text = "$($r.Ok)/$($r.Total) · $($r.Ms) мс" } else { $st.Text = 'не запустилась' }
@@ -2771,11 +2785,15 @@ function Show-Results($res) {
         default { $ui.ResRank.Foreground = $BrushGray; $ui.ResRankShadow.Foreground = $BrushInk }
     }
     $ui.ResBestName.Text = $best.Label
-    if ($best.Started) { $ui.ResBestStats.Text = "$($best.Ok)/$($best.Total) проверок · $($best.Ms) мс" } else { $ui.ResBestStats.Text = 'ничего не запустилось' }
+    if ($best.Started) {
+        $ui.ResBestStats.Text = "$($best.Ok)/$($best.Total) проверок · $($best.Ms) мс"
+        if ($best.PSObject.Properties['Kbps'] -and $best.Kbps -gt 0) { $ui.ResBestStats.Text += "`nYouTube: " + (Format-Speed $best.Kbps) }
+    } else { $ui.ResBestStats.Text = 'ничего не запустилось' }
     $foot = ''
     if ($res.Baseline) { $foot = "Без обхода: $($res.Baseline.Ok)/$($res.Baseline.Total). " }
-    $foot += 'Ранги: S ≥ 95% проверок, A ≥ 85%, B ≥ 70%, C ≥ 50%.'
+    $foot += 'Ранги: S ≥ 95% проверок, A ≥ 85%, B ≥ 70%, C ≥ 50%. Первые три проверены трижды.'
     if ($sorted.Count -gt 6) { $foot += " Ещё $($sorted.Count - 6) — в разделе ПОДБОР." }
+    $foot += "`n⚠ Звонки Discord и QUIC (UDP) подбор не проверяет — после выбора стратегии проверьте звонок."
     $ui.ResFoot.Text = $foot
     $hasBest = [bool]($res.Best -and $res.Best.Ok -gt 0)
     $ui.BtnResRun.IsEnabled = $hasBest; $ui.BtnResInstall.IsEnabled = $hasBest; $ui.BtnResEdit.IsEnabled = $hasBest
@@ -3707,9 +3725,10 @@ $NetProbeWork = {
         try { $out.DnsServers = @((Get-DnsClientServerAddress -InterfaceIndex $out.Net.IfIndex -AddressFamily IPv4 -ErrorAction Stop).ServerAddresses) } catch { }
     }
     $out.Ipv6 = [bool](@(Get-NetRoute -DestinationPrefix '::/0' -ErrorAction SilentlyContinue | Where-Object { $_.NextHop -and $_.NextHop -ne '::' }).Count)
-    # DNS: what the system resolver says vs DNS-over-HTTPS
-    $bogon = '^(0\.|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)'
-    foreach ($d in @('discord.com', 'www.youtube.com', 'www.instagram.com')) {
+    # DNS: what the system resolver says vs DNS-over-HTTPS; the verdict (block pages with a public
+    # address included) is Get-ZDnsVerdicts in autotune.ps1
+    . (Join-Path $Root 'utils\autotune.ps1')
+    $answers = foreach ($d in @('discord.com', 'www.youtube.com', 'www.instagram.com')) {
         $sys = @(); $doh = @()
         try { $sys = @([Net.Dns]::GetHostAddresses($d) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | ForEach-Object { $_.IPAddressToString }) } catch { }
         foreach ($u in @("https://1.1.1.1/dns-query?name=$d&type=A", "https://dns.google/resolve?name=$d&type=A")) {
@@ -3719,11 +3738,11 @@ $NetProbeWork = {
                 if ($doh.Count) { break }
             } catch { }
         }
-        $state = 'ok'
-        if ($sys.Count -eq 0) { $state = 'нет ответа' }
-        elseif (@($sys | Where-Object { $_ -match $bogon }).Count -eq $sys.Count) { $state = 'подменён (' + $sys[0] + ')' }
-        $out.Dns += [pscustomobject]@{ Domain = $d; State = $state; Doh = ($doh.Count -gt 0) }
-        if ($state -ne 'ok' -and $doh.Count) { $out.DnsBad += $d }
+        [pscustomobject]@{ Domain = $d; Sys = $sys; Doh = $doh }
+    }
+    foreach ($v in @(Get-ZDnsVerdicts $answers)) {
+        $out.Dns += [pscustomobject]@{ Domain = $v.Domain; State = $v.State; Doh = $v.Doh }
+        if ($v.Bad) { $out.DnsBad += $v.Domain }
     }
     [pscustomobject]$out
 }
@@ -4100,8 +4119,8 @@ if ($SelfTest) {
     $steps['настройки'] = { Load-Settings }
     $steps['экран результатов'] = {
         $fake = [pscustomobject]@{ Mode = 'all'; Base = ''; Cancelled = $false; Report = ''
-            Baseline = [pscustomobject]@{ Ok = 2; Total = 16; Ms = 300; Failed = @() }
-            Sorted = @([pscustomobject]@{ Label = 'general (ALT)'; Ok = 16; Total = 16; Ms = 210; Started = $true; Failed = @() },
+            Baseline = [pscustomobject]@{ Ok = 2; Total = 17; Ms = 300; Kbps = 40; Failed = @('YouTubeWeb: скорость (40 КБ/с — медленно)') }
+            Sorted = @([pscustomobject]@{ Label = 'general (ALT)'; Ok = 17; Total = 17; Ms = 210; Kbps = 2600; Runs = 3; Unstable = @('DiscordCDN/TLS1.3'); Started = $true; Failed = @() },
                        [pscustomobject]@{ Label = 'general'; Ok = 12; Total = 16; Ms = 260; Started = $true; Failed = @('YouTubeVideo/TLS1.3') },
                        [pscustomobject]@{ Label = 'general (ALT9)'; Ok = 0; Total = 16; Ms = 0; Started = $false; Failed = @() }) }
         $fake | Add-Member Best $fake.Sorted[0]
@@ -4146,7 +4165,7 @@ if ($SelfTest) {
     }
     $steps['сеть: роутер, провайдер, DNS'] = {
         $ps = [powershell]::Create()
-        $null = $ps.AddScript($AsyncPrelude + "`n" + $NetIdCode + "`n" + $NetProbeWork.ToString())
+        $null = $ps.AddScript("`$Root = '" + ($Root -replace "'", "''") + "'`n" + $AsyncPrelude + "`n" + $NetIdCode + "`n" + $NetProbeWork.ToString())
         $r = @($ps.Invoke())[-1]
         $bad = @($ps.Streams.Error | Where-Object { $_.FullyQualifiedErrorId -match 'CommandNotFound|PropertyNotFound|ParameterBinding|MethodNotFound|InvokeMethodOnNull' })
         $ps.Dispose()
