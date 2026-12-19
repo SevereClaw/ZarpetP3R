@@ -6,7 +6,8 @@ param(
     [switch]$Updated,
     [string]$ResumeService = '',
     [string]$ResumeManual = '',
-    [switch]$Tray
+    [switch]$Tray,
+    [switch]$SelfTest   # CI: build the whole UI, walk every section, exit without showing it
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,7 +21,7 @@ $ServiceBat = Join-Path $Root 'service.bat'
 $GuiLastFile = Join-Path $Utils 'gui_last_strategy.txt'
 
 # Already running (e.g. in the tray)? Ask that copy to show its window and quit.
-if (-not $Updated -and -not $ResumeService -and -not $ResumeManual) {
+if (-not $Updated -and -not $ResumeService -and -not $ResumeManual -and -not $SelfTest) {
     try {
         $showEv = [Threading.EventWaitHandle]::OpenExisting('Local\ZarpetP3R-Show', [Security.AccessControl.EventWaitHandleRights]'Modify, Synchronize')
         if (-not $Tray) { [void]$showEv.Set() }
@@ -30,7 +31,7 @@ if (-not $Updated -and -not $ResumeService -and -not $ResumeManual) {
 }
 
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+if (-not $SelfTest -and -not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     $argLine = '-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "' + $PSCommandPath + '"'
     if ($Updated) { $argLine += ' -Updated' }
     if ($ResumeService) { $argLine += ' -ResumeService "' + $ResumeService + '"' }
@@ -75,7 +76,7 @@ $script:ShowEvent = $null
 try {
     $created = $false
     $script:GuiMutex = [System.Threading.Mutex]::new($false, $ZUpdMutex, [ref]$created)
-    if (-not $created -and -not $Updated -and -not $ResumeService -and -not $ResumeManual) {
+    if (-not $created -and -not $Updated -and -not $ResumeService -and -not $ResumeManual -and -not $SelfTest) {
         # another elevated copy is running: bring it up and leave
         try { $e = [Threading.EventWaitHandle]::OpenExisting('Local\ZarpetP3R-Show'); if (-not $Tray) { [void]$e.Set() }; $e.Dispose() } catch { }
         exit
@@ -3442,6 +3443,57 @@ $window.Add_Closed({
     try { [System.Windows.Application]::Current.Shutdown() } catch { }
 })
 # Application.Run instead of ShowDialog: the window can hide to the tray without ending the loop
+if ($SelfTest) {
+    $steps = [ordered]@{}
+    foreach ($k in @($Sections.Keys)) { $steps["раздел $k"] = [scriptblock]::Create("Show-Section '$k'") }
+    $steps['списки'] = { Load-ListsPanel }
+    $steps['цели подбора'] = { Load-TuneTargets }
+    $steps['конструктор'] = { Load-Builder 'general' }
+    $steps['настройки'] = { Load-Settings }
+    $steps['экран результатов'] = {
+        $fake = [pscustomobject]@{ Mode = 'all'; Base = ''; Cancelled = $false; Report = ''
+            Baseline = [pscustomobject]@{ Ok = 2; Total = 16; Ms = 300; Failed = @() }
+            Sorted = @([pscustomobject]@{ Label = 'general (ALT)'; Ok = 16; Total = 16; Ms = 210; Started = $true; Failed = @() },
+                       [pscustomobject]@{ Label = 'general'; Ok = 12; Total = 16; Ms = 260; Started = $true; Failed = @('YouTubeVideo/TLS1.3') },
+                       [pscustomobject]@{ Label = 'general (ALT9)'; Ok = 0; Total = 16; Ms = 0; Started = $false; Failed = @() }) }
+        $fake | Add-Member Best $fake.Sorted[0]
+        Show-Results $fake; Hide-Results
+        foreach ($r in $fake.Sorted) { $null = New-TuneRow $r 1 $true }
+    }
+    $steps['меню трея'] = { Update-TrayMenu; Update-TrayIcon }
+    $steps['сторож: настройки'] = { Load-WdPanel; $null = Get-WdConfig }
+    $failed = 0
+    foreach ($k in $steps.Keys) {
+        $before = $Error.Count
+        try { & $steps[$k]; $msg = $null } catch { $msg = $_.Exception.Message }
+        $bad = @()
+        if ($Error.Count -gt $before) {
+            $bad = @($Error[0..($Error.Count - $before - 1)] | Where-Object {
+                $_.FullyQualifiedErrorId -match 'CommandNotFound|InvokeMethodOnNull|MethodNotFound|PropertyNotFound|PropertyAssignment|ParameterBinding|NullArray|MethodInvocation|CannotConvert|InvalidCast|NamedParameterNotFound|PositionalParameterNotFound|RuntimeException'
+            })
+        }
+        if ($msg) { $bad += $msg }
+        if ($bad.Count) {
+            $failed++
+            Write-Output "FAIL  $k"
+            foreach ($e in $bad) {
+                $where = ''
+                if ($e -is [System.Management.Automation.ErrorRecord] -and $e.InvocationInfo) { $where = " (строка $($e.InvocationInfo.ScriptLineNumber))" }
+                Write-Output "      $e$where"
+            }
+        } else { Write-Output "ok    $k" }
+    }
+    # errors while building the window and running init (before the steps)
+    Write-Output "Ошибок PowerShell за весь запуск: $($Error.Count)"
+    foreach ($e in @($Error | Select-Object -First 40)) {
+        $where = ''; if ($e.InvocationInfo) { $where = " (строка $($e.InvocationInfo.ScriptLineNumber))" }
+        Write-Output ("  - [{0}] {1}{2}" -f $e.FullyQualifiedErrorId, $e, $where)
+    }
+    try { if ($script:TrayIcon) { $script:TrayIcon.Visible = $false; $script:TrayIcon.Dispose() } } catch { }
+    if ($failed) { exit 1 }
+    exit 0
+}
+
 $app = New-Object System.Windows.Application
 $app.ShutdownMode = 'OnExplicitShutdown'
 if ($Tray -and $script:TrayIcon) {

@@ -11,7 +11,12 @@ permissions:
   contents: write
 
 jobs:
+  # the same checks as on every push: nothing is published if they fail
+  check:
+    uses: ./.github/workflows/check.yml
+
   release:
+    needs: check
     runs-on: windows-latest
     steps:
       # actions/checkout cannot fetch SHA-256 repositories (this one is), so clone with git directly.
@@ -46,3 +51,24 @@ jobs:
           } else {
             gh release create $tag $zip --target $env:GITHUB_SHA --title "ZarpetP3R $ver" --notes-file .github/release-notes.md
           }
+
+  # a failed release (e.g. an automatic upstream sync that broke something) opens an issue
+  report:
+    needs: [check, release]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          title="Релиз не прошёл проверку"
+          if [ -z "$(gh issue list -R "${{ github.repository }}" --state open --search "$title in:title" --json number --jq '.[].number')" ]; then
+            gh issue create -R "${{ github.repository }}" --title "$title" \
+              --body "Проверка перед релизом упала, релиз не опубликован. Подробности: $url"
+          else
+            echo "Issue already open"
+          fi

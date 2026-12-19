@@ -1,0 +1,48 @@
+name: Check
+
+# Runs on every push and pull request, and before every release (release.yml calls it).
+# Windows PowerShell 5.1 + WPF on a real Windows runner: scripts, window markup,
+# strategies, referenced files, winws2 --dry-run, GUI self-test, EXE build.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      # actions/checkout cannot fetch SHA-256 repositories (this one is), so clone with git directly.
+      - name: Checkout (SHA-256 repo)
+        shell: pwsh
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          git fetch --depth 1 origin "${{ github.sha }}"
+          if ($LASTEXITCODE -ne 0) { git fetch --depth 1 origin "${{ github.ref }}" }
+          git checkout --force FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          git log -1 --oneline
+
+      - name: Tests (scripts, markup, strategies, files, dry-run)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -STA -File tests\run-tests.ps1
+
+      - name: GUI self-test
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -STA -File utils\zapret-gui.ps1 -SelfTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build EXE and zip
+        shell: pwsh
+        run: ./launcher/build.ps1
+
+      - name: Shell scripts
+        shell: bash
+        run: bash -n .github/scripts/sync-upstream.sh
