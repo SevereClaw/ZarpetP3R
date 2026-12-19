@@ -3130,15 +3130,18 @@ $ui.BtnFakeSave.Add_Click({
 })
 
 $ui.BtnCheckVer.Add_Click({ Check-Version 'manual' })
-$ui.BtnDoUpdate.Add_Click({
-    if ($script:Release) { Ask-Confirm "Обновить ZarpetP3R до $($script:Release.Version)? Обход ненадолго остановится, настройки сохранятся." { Start-AppUpdate } }
-})
+# «ОБНОВИТЬ» and the red badge in the header ask right away (no release known yet: the badge opens ОБНОВЛЕНИЯ)
+function Ask-AppUpdate {
+    if (-not $script:Release) { $ui.NavUpdates.IsChecked = $true; return }
+    Ask-Confirm "Обновить ZarpetP3R с $LocalVersion до $($script:Release.Version)? Обход ненадолго остановится, настройки и списки сохранятся." { Start-AppUpdate }
+}
+$ui.BtnDoUpdate.Add_Click({ Ask-AppUpdate })
 $ui.BtnRollback.Add_Click({
     if ($script:Backup) {
         Ask-Confirm "Вернуть ZarpetP3R $($script:Backup.From) вместо $LocalVersion? Обход ненадолго остановится, настройки и списки сохранятся. Версия $LocalVersion потом сама не поставится — только кнопкой «ОБНОВИТЬ»." { Start-AppRollback }
     }
 })
-$ui.UpdateBadge.Add_Click({ $ui.NavUpdates.IsChecked = $true })
+$ui.UpdateBadge.Add_Click({ Ask-AppUpdate })
 $ui.BtnOpenRelease.Add_Click({ Start-Process $ReleaseUrl | Out-Null })
 $ui.BtnIpsetUpd.Add_Click({ Update-Ipset })
 $ui.BtnHostsUpd.Add_Click({ Check-Hosts })
@@ -4128,6 +4131,20 @@ if ($SelfTest) {
         foreach ($r in $fake.Sorted) { $null = New-TuneRow $r 1 $true }
     }
     $steps['меню трея'] = { Update-TrayMenu; Update-TrayIcon }
+    $steps['обновления: кнопка в шапке сразу спрашивает'] = {
+        $keep = $script:Release
+        $ui.NavLaunch.IsChecked = $true
+        try {
+            $script:Release = [pscustomobject]@{ Version = '9.9.9-p5r.99'; ZipUrl = 'https://github.com/SevereClaw/ZarpetP3R/releases/download/v9.9.9-p5r.99/x.zip'; Digest = 'sha256:' + ('0' * 64) }
+            $ui.UpdateBadge.RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent)))
+            if ($ui.Confirm.Visibility -ne 'Visible' -or $ui.ConfirmText.Text -notmatch '9\.9\.9-p5r\.99') { throw 'вопрос об обновлении не появился' }
+            if ($ui.NavUpdates.IsChecked) { throw 'кнопка открыла вкладку вместо вопроса' }
+        } finally {
+            $ui.BtnNo.RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Button]::ClickEvent)))
+            $script:Release = $keep
+        }
+        if ($ui.Confirm.Visibility -eq 'Visible' -or $script:ConfirmYes) { throw 'вопрос не закрылся по «НЕТ»' }
+    }
     $steps['обновления: резервная копия'] = { Update-BackupInfo; Update-Busy; if ($ui.BtnRollback.IsEnabled -and -not $script:Backup) { throw 'кнопка отката без резервной копии' } }
     $steps['папка: права (только чтение)'] = {
         # never change permissions on the CI machine: only read them
