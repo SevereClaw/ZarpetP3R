@@ -35,12 +35,22 @@ function Test-ZDohServer([string]$ip, [string]$domain = 'discord.com', [int]$tim
         $ok = ($a.Length -ge 12) -and (($a[3] -band 0x0F) -eq 0) -and ((($a[6] * 256) + $a[7]) -gt 0)
         return [pscustomobject]@{ Ok = $ok; Ms = [int]$sw.ElapsedMilliseconds; Error = $(if ($ok) { '' } else { 'пустой ответ' }) }
     } catch {
-        return [pscustomobject]@{ Ok = $false; Ms = [int]$sw.ElapsedMilliseconds; Error = $_.Exception.InnerException.Message + ' ' + $_.Exception.Message }
+        $we = $_.Exception.InnerException
+        # an HTTP error status means TLS to the resolver went through: it is reachable, not blocked
+        # (Quad9 answers 505 to HTTP/1.1, which is all .NET Framework speaks; Windows itself uses HTTP/2)
+        if ($we -is [Net.WebException] -and $we.Status -eq [Net.WebExceptionStatus]::ProtocolError) {
+            return [pscustomobject]@{ Ok = $true; Ms = [int]$sw.ElapsedMilliseconds; Error = '' }
+        }
+        $m = $_.Exception.Message; if ($we) { $m = $we.Message }
+        return [pscustomobject]@{ Ok = $false; Ms = [int]$sw.ElapsedMilliseconds; Error = $m }
     }
 }
 
+# real network cards that are up and lead to the internet (have an IPv4 default gateway)
 function Get-ZDohAdapters {
-    @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.HardwareInterface })
+    $gw = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.NextHop -and $_.NextHop -ne '0.0.0.0' } | ForEach-Object { [int]$_.ifIndex })
+    @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.HardwareInterface -and ($gw -contains [int]$_.ifIndex) })
 }
 
 function Get-ZDohState([string]$backup) {
