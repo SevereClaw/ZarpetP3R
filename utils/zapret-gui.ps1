@@ -933,6 +933,22 @@ $xaml = @'
                 <TextBlock x:Name="VpnInfo" Style="{StaticResource Hint}" Text="VPN: проверяю..."/>
 
                 <Border Style="{StaticResource P5Label}">
+                  <TextBlock Style="{StaticResource P5LabelText}" Text="ЗАШИФРОВАННЫЙ DNS"/>
+                </Border>
+                <TextBlock Style="{StaticResource Hint}" Text="Если провайдер подменяет DNS (сайт «не находится» даже с обходом), zapret это не исправит — нужен DNS-over-HTTPS. Кнопка включает его в Windows 11 на активных сетевых адаптерах: проверяет, какой сервер отвечает из вашей сети, переключает на него DNS, включает шифрование и проверяет, что сайты открываются. Если что-то пошло не так — сразу возвращает как было. «Вернуть как было» восстанавливает прежние настройки DNS."/>
+                <WrapPanel>
+                  <RadioButton x:Name="DohAuto" GroupName="Doh" Style="{StaticResource P5Chip}" Content="АВТО" IsChecked="True" ToolTip="Проверить все и взять самый быстрый из отвечающих"/>
+                  <RadioButton x:Name="DohCf" GroupName="Doh" Style="{StaticResource P5Chip}" Content="CLOUDFLARE"/>
+                  <RadioButton x:Name="DohGoogle" GroupName="Doh" Style="{StaticResource P5Chip}" Content="GOOGLE"/>
+                  <RadioButton x:Name="DohQuad9" GroupName="Doh" Style="{StaticResource P5Chip}" Content="QUAD9"/>
+                </WrapPanel>
+                <WrapPanel>
+                  <Button x:Name="BtnDohOn" Style="{StaticResource P5BtnRed}" Content="ВКЛЮЧИТЬ" Width="200" Height="40" Margin="0,4,10,4"/>
+                  <Button x:Name="BtnDohOff" Style="{StaticResource P5Btn}" Content="ВЕРНУТЬ КАК БЫЛО" Width="240" Height="40" FontSize="16" Margin="0,4,10,4"/>
+                </WrapPanel>
+                <TextBlock x:Name="DohInfo" Style="{StaticResource Hint}" Text="DNS: ..."/>
+
+                <Border Style="{StaticResource P5Label}">
                   <TextBlock Style="{StaticResource P5LabelText}" Text="СТОРОЖ"/>
                 </Border>
                 <TextBlock Style="{StaticResource Hint}" Text="Пока обход включён, сторож раз в N минут проверяет сайты. Если они перестали открываться, а интернет есть (провайдер сменил блокировку) — уведомит. ЧИНИТЬ САМ — запустит подбор по всем стратегиям и поставит лучшую, если она работает лучше текущей."/>
@@ -1702,6 +1718,7 @@ function Load-Settings {
         Load-WdPanel
         Load-SndPanel
         Load-VpnPanel
+        Load-DohPanel
 
         $script:Fakes = Get-Fakes
         $names = @($script:Fakes | ForEach-Object { $_.Name })
@@ -2551,6 +2568,7 @@ function Start-Tune([string[]]$AutoGroups = $null, [int]$AutoCurrentOk = -1, $Se
         }
         Update-Busy
         if ($script:ShowResultsFor) { $r0 = $script:ShowResultsFor; $script:ShowResultsFor = $null; if ($window.IsVisible) { Show-Results $r0 } }
+        if ($script:OfferDoh) { $q = $script:OfferDoh; $script:OfferDoh = $null; Ask-Confirm $q { Start-DohEnable 'auto' } }
     } $ctx
     Update-Busy
 }
@@ -3184,6 +3202,7 @@ $jobTimer = New-Object System.Windows.Threading.DispatcherTimer
 $jobTimer.Interval = [TimeSpan]::FromMilliseconds(150)
 $jobTimer.Add_Tick({
     Update-TuneProgress; Complete-Jobs; Complete-TaskQuery; Complete-FolderGuard; Check-Launch
+    if ($script:DohPending -and $script:Jobs.Count -eq 0 -and -not $script:TuneSync) { $dp = $script:DohPending; $script:DohPending = $null; Start-DohEnable $dp }
     try { if ($script:ShowEvent -and $script:ShowEvent.WaitOne(0)) { Show-FromTray } } catch { }
 })
 $jobTimer.Start()
@@ -3656,6 +3675,67 @@ $ui.BtnVpnSave.Add_Click({
     $script:VpnActive = $null
 })
 
+# ---------------------------------------------------------------- encrypted DNS (DoH)
+$DohLib = Join-Path $Utils 'doh.ps1'
+$DohBackup = Join-Path $Utils 'doh_backup.json'
+if (Test-Path -LiteralPath $DohLib) { . $DohLib }
+
+function Load-DohPanel {
+    if (-not (Get-Command Get-ZDohState -ErrorAction SilentlyContinue)) { $ui.DohInfo.Text = 'Нет utils\doh.ps1 — распакуйте архив целиком.'; $ui.BtnDohOn.IsEnabled = $false; $ui.BtnDohOff.IsEnabled = $false; return }
+    $st = Get-ZDohState $DohBackup
+    $ui.BtnDohOff.IsEnabled = [bool]$st
+    if (-not (Test-ZDohSupported)) {
+        $ui.BtnDohOn.IsEnabled = $false
+        $ui.DohInfo.Text = 'Системный DNS-over-HTTPS есть только в Windows 11. В Windows 10 включите его в браузере: Chrome/Edge/Firefox → Настройки → Безопасность → «Безопасный DNS».'
+        return
+    }
+    $ui.BtnDohOn.IsEnabled = $true
+    if ($st) {
+        $ui.BtnDohOn.Content = 'СМЕНИТЬ'
+        $ui.DohInfo.Text = "Сейчас: включён $($st.Provider) (DNS-over-HTTPS) на: $((@($st.Interfaces) | ForEach-Object { $_.Alias }) -join ', '). С $($st.Date)."
+    } else {
+        $ui.BtnDohOn.Content = 'ВКЛЮЧИТЬ'
+        $ui.DohInfo.Text = 'Сейчас: обычный DNS (от роутера или как настроено в Windows).'
+    }
+}
+
+function Start-DohEnable([string]$provider) {
+    if (-not $provider) {
+        $provider = 'auto'
+        if ($ui.DohCf.IsChecked) { $provider = 'cloudflare' } elseif ($ui.DohGoogle.IsChecked) { $provider = 'google' } elseif ($ui.DohQuad9.IsChecked) { $provider = 'quad9' }
+    }
+    if ($script:Jobs.Count -gt 0 -or $script:TuneSync) { $script:DohPending = $provider; Write-Log 'Зашифрованный DNS включу, как только закончится текущее действие.'; return }
+    $work = { . $DohLib; Enable-ZDoh $Provider $Backup }
+    Start-Async 'Зашифрованный DNS: проверяю серверы и включаю' $work @{ DohLib = $DohLib; Provider = $provider; Backup = $DohBackup } {
+        param($res, $errs, $ctx)
+        foreach ($e in $errs) { Write-Log $e }
+        if ($res) { foreach ($l in $res.Log) { Write-Log $l } }
+        if ($res -and $res.Ok) {
+            Show-Toast 'DNS ЗАШИФРОВАН!' $res.Provider
+            Write-Log 'Если какой-то сайт перестал открываться — НАСТРОЙКИ → ЗАШИФРОВАННЫЙ DNS → «Вернуть как было».'
+        } else {
+            $msg = 'неизвестная ошибка'; if ($res -and $res.Error) { $msg = $res.Error }
+            Write-Log ('DNS: ' + $msg)
+            Show-Toast 'ПРОВАЛ!' 'DNS не включён — см. лог' $true
+        }
+        Load-DohPanel
+    }
+}
+
+function Start-DohRestore {
+    $work = { . $DohLib; Restore-ZDoh $Backup }
+    Start-Async 'Зашифрованный DNS: возвращаю как было' $work @{ DohLib = $DohLib; Backup = $DohBackup } {
+        param($res, $errs, $ctx)
+        foreach ($e in $errs) { Write-Log $e }
+        if ($res) { foreach ($l in $res.Log) { Write-Log $l } }
+        if ($res -and $res.Ok) { Show-Toast 'ВЕРНУЛ!' 'прежний DNS' } else { Write-Log ('DNS: ' + $(if ($res) { $res.Error } else { 'ошибка' })); Show-Toast 'ПРОВАЛ!' 'см. лог' $true }
+        Load-DohPanel
+    }
+}
+
+$ui.BtnDohOn.Add_Click({ Start-DohEnable })
+$ui.BtnDohOff.Add_Click({ Ask-Confirm 'Вернуть прежние настройки DNS и выключить DNS-over-HTTPS?' { Start-DohRestore } })
+
 # ---------------------------------------------------------------- network & ISP: auto setup, per-network strategy
 # Identity of the network we are on: the router (gateway MAC) behind the real network card.
 $NetIdCode = @'
@@ -3854,7 +3934,7 @@ function Start-NetSetup {
         }
         foreach ($d in $res.Dns) { if ($d.State -ne 'ok') { Write-Log "DNS: $($d.Domain) — $($d.State)" } }
         if ($res.DnsBad.Count) {
-            Write-Log ('Провайдер подменяет DNS для ' + ($res.DnsBad -join ', ') + '. zapret это не исправит: включите DNS-over-HTTPS (в браузере или в Windows 11: Параметры → Сеть → DNS → «Зашифрованный»). Подробнее — ДИАГНОСТИКА → DoH.')
+            Write-Log ('Провайдер подменяет DNS для ' + ($res.DnsBad -join ', ') + '. zapret это не исправит: включите DNS-over-HTTPS: НАСТРОЙКИ → ЗАШИФРОВАННЫЙ DNS (или в браузере).')
             Show-TrayTip 'DNS подменяется' 'Провайдер подменяет DNS — включите зашифрованный DNS (DoH). Подбор продолжается.' 'Warning'
         }
         $lines = @((Format-NetName $res.Net) + $(if ($res.Router) { ' (' + $res.Router + ')' } else { '' }))
@@ -3897,6 +3977,9 @@ function Complete-NetSetup($res, $ctx) {
     }
     Show-TrayTip 'Автонастройка' "$($best.Label): $($best.Ok)/$($best.Total)"
     Update-NetCard
+    if (@($probe.DnsBad).Count -and -not (Get-ZDohState $DohBackup) -and (Test-ZDohSupported)) {
+        $script:OfferDoh = 'Провайдер подменяет DNS для ' + (@($probe.DnsBad) -join ', ') + '. zapret это не исправит. Включить зашифрованный DNS (DNS-over-HTTPS)? Прежние настройки можно вернуть в НАСТРОЙКАХ.'
+    }
 }
 
 $ui.BtnNetSetup.Add_Click({ Start-NetSetup })
@@ -4180,6 +4263,7 @@ if ($SelfTest) {
             Update-Network $null
         } finally { Remove-Item -LiteralPath $script:NetFile -Force -ErrorAction SilentlyContinue; $script:NetFile = $keep }
     }
+    $steps['DNS: настройки'] = { Load-DohPanel; Write-Output ('      ' + $ui.DohInfo.Text) }
     $steps['сеть: роутер, провайдер, DNS'] = {
         $ps = [powershell]::Create()
         $null = $ps.AddScript("`$Root = '" + ($Root -replace "'", "''") + "'`n" + $AsyncPrelude + "`n" + $NetIdCode + "`n" + $NetProbeWork.ToString())

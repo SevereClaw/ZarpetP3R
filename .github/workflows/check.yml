@@ -39,6 +39,12 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -STA -File utils\zapret-gui.ps1 -SelfTest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Encrypted DNS on and back off
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\doh-ci.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build EXE and zip
         shell: pwsh
         run: ./launcher/build.ps1

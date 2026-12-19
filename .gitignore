@@ -20,3 +20,4 @@ utils/backup.new/
 utils/.update-*/
 utils/update_skip.txt
 utils/manifest.txt
+utils/doh_backup.json
