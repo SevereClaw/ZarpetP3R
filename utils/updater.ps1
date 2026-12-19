@@ -542,7 +542,9 @@ function Get-ZAclIssues([string]$Path, [int]$Mask, [switch]$SkipInheritOnly) {
         if ($SkipInheritOnly -and $inheritOnly) { continue }
         $sid = [string]$r.IdentityReference.Value
         if (Test-ZTrustedSid $sid) { continue }
-        if ($SkipInheritOnly -and $sid -eq 'S-1-3-0') { continue }   # CREATOR OWNER: only for objects made later
+        # CREATOR OWNER only gives rights to whoever creates a file later: that is a risk only if
+        # someone untrusted may create files, and that is reported by their own entry
+        if ($sid -eq 'S-1-3-0') { continue }
         if (([int]$r.FileSystemRights -band $Mask) -ne 0) { $out += 'запись для ' + (Get-ZSidName $sid) }
     }
     $out | Select-Object -Unique
