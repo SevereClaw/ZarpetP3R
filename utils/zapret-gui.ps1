@@ -506,7 +506,7 @@ $xaml = @'
     </Canvas>
 
     <!-- ============ LAYOUT ============ -->
-    <Grid Margin="0,0,0,48">
+    <Grid Margin="0,0,0,56">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="430"/>
         <ColumnDefinition Width="*"/>
@@ -1043,10 +1043,10 @@ $xaml = @'
     </Grid>
 
     <!-- ============ STATUS TICKER ============ -->
-    <Grid VerticalAlignment="Bottom" Height="48">
-      <Polygon Points="0,0.25 1,0 1,1 0,1" Stretch="Fill" Fill="#0B0B0B"/>
-      <Polygon Points="0,0.25 1,0 1,0.08 0,0.33" Stretch="Fill" Fill="#E1121A"/>
-      <DockPanel Margin="26,12,30,0">
+    <Grid VerticalAlignment="Bottom" Height="56">
+      <Polygon Points="0,0.2 1,0 1,1 0,1" Stretch="Fill" Fill="#0B0B0B"/>
+      <Polygon Points="0,0.2 1,0 1,0.07 0,0.27" Stretch="Fill" Fill="#E1121A"/>
+      <DockPanel Margin="26,20,30,4">
         <Button DockPanel.Dock="Right" x:Name="UpdateBadge" Style="{StaticResource P5BtnRed}" Content="★ ОБНОВЛЕНИЕ" FontSize="14"
                 Height="28" Margin="0,-2,22,0" Visibility="Collapsed"/>
         <TextBlock DockPanel.Dock="Right" x:Name="VersionText" Text="v?" FontFamily="Arial Black" FontSize="12" Foreground="#77736C" VerticalAlignment="Center"/>
@@ -1060,7 +1060,10 @@ $xaml = @'
           <Rectangle x:Name="StatusDot" Width="13" Height="13" Fill="#77736C" Margin="0,0,14,0" RenderTransformOrigin="0.5,0.5">
             <Rectangle.RenderTransform><RotateTransform Angle="45"/></Rectangle.RenderTransform>
           </Rectangle>
-          <TextBlock Text="СТАТУС" FontFamily="Arial Black" FontSize="17" Foreground="#E1121A" Margin="0,0,12,0"/>
+          <Border Background="#F5F3EE" Padding="10,1,10,2" Margin="0,0,14,0" VerticalAlignment="Center">
+            <Border.RenderTransform><SkewTransform AngleX="-14"/></Border.RenderTransform>
+            <TextBlock Text="СТАТУС" FontFamily="Arial Black" FontSize="14" Foreground="#0B0B0B"/>
+          </Border>
           <TextBlock x:Name="StatusText" Text="..." FontFamily="Arial Black" FontSize="14" Foreground="#F5F3EE" VerticalAlignment="Center"/>
         </StackPanel>
       </DockPanel>
@@ -1602,13 +1605,62 @@ function Get-WsMode {
     return 'disabled'
 }
 
+$script:HashCache = @{}
+# SHA-256 of a file, remembered until its size or time changes (Settings opens often)
+function Get-CachedHash([IO.FileInfo]$f) {
+    $key = $f.FullName + '|' + $f.Length + '|' + $f.LastWriteTimeUtc.Ticks
+    $h = $script:HashCache[$key]
+    if (-not $h) { $h = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash; $script:HashCache[$key] = $h }
+    return $h
+}
 function Get-Fakes {
     $list = @()
     foreach ($f in @(Get-ChildItem -LiteralPath $Bin -Filter '*.bin' -File | Sort-Object Name)) {
         if ($f.BaseName -like 'ACTIVE_*') { continue }
-        $list += [pscustomobject]@{ Name = $f.BaseName; Path = $f.FullName; Hash = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash }
+        $list += [pscustomobject]@{ Name = $f.BaseName; Path = $f.FullName; Hash = (Get-CachedHash $f) }
     }
     return ,$list
+}
+$script:CountCache = @{}
+function Get-LineCount([string]$path) {
+    if (-not (Test-Path -LiteralPath $path)) { return 0 }
+    $f = Get-Item -LiteralPath $path
+    $key = $f.FullName + '|' + $f.Length + '|' + $f.LastWriteTimeUtc.Ticks
+    if (-not $script:CountCache.ContainsKey($key)) {
+        $n = 0
+        foreach ($l in [IO.File]::ReadAllLines($path)) { if ($l.Trim().Length) { $n++ } }
+        $script:CountCache[$key] = $n
+    }
+    return $script:CountCache[$key]
+}
+
+# scheduled tasks are slow to query (CIM): ask in the background, fill in when ready
+$script:TaskQ = $null
+function Start-TaskQuery {
+    if ($script:TaskQ) { return }
+    $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
+    $rs.SessionStateProxy.SetVariable('Names', @($ZUpdTask, $AsTask))
+    $ps = [powershell]::Create(); $ps.Runspace = $rs
+    $null = $ps.AddScript({
+        $r = @{}
+        foreach ($n in $Names) { $r[$n] = [bool](Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue) }
+        $r
+    })
+    $script:TaskQ = [pscustomobject]@{ PS = $ps; RS = $rs; H = $ps.BeginInvoke() }
+}
+function Complete-TaskQuery {
+    $q = $script:TaskQ
+    if (-not $q -or -not $q.H.IsCompleted) { return }
+    $script:TaskQ = $null
+    $r = $null
+    try { $r = @($q.PS.EndInvoke($q.H))[0] } catch { }
+    try { $q.PS.Dispose(); $q.RS.Close(); $q.RS.Dispose() } catch { }
+    if (-not $r) { return }
+    if ($r[$ZUpdTask]) { $ui.UpdTaskInfo.Text = 'Фоновая задача Windows «' + $ZUpdTask + '»: включена (ежедневно и после загрузки). Лог — utils\logs\updater.log.' }
+    else { $ui.UpdTaskInfo.Text = 'Фоновая задача Windows: нет.' }
+    $script:Loading = $true
+    try { if ($r[$AsTask]) { $ui.AsOn.IsChecked = $true } else { $ui.AsOff.IsChecked = $true } }
+    finally { $script:Loading = $false }
 }
 
 $script:Loading = $false
@@ -1626,9 +1678,7 @@ function Load-Settings {
         switch (Get-WsMode) { 'ws-fake' { $ui.WsFake.IsChecked = $true } 'ws-disorder' { $ui.WsDisorder.IsChecked = $true } 'ws-disorder2' { $ui.WsDisorder2.IsChecked = $true } default { $ui.WsDisabled.IsChecked = $true } }
 
         switch (Get-ZUpdateMode $UpdFile) { 'auto' { $ui.UpdAuto.IsChecked = $true } 'ask' { $ui.UpdOn.IsChecked = $true } default { $ui.UpdOff.IsChecked = $true } }
-        Update-TaskInfo
-        $as = $null; try { $as = Get-AutostartScript } catch { }
-        if ($null -ne $as) { $ui.AsOn.IsChecked = $true } else { $ui.AsOff.IsChecked = $true }
+        Start-TaskQuery
         Load-WdPanel
         Load-SndPanel
         Load-VpnPanel
@@ -1641,17 +1691,18 @@ function Load-Settings {
             $active = Join-Path $Bin $pair[0]
             $pair[1].SelectedIndex = -1
             if (Test-Path -LiteralPath $active) {
-                $h = (Get-FileHash -LiteralPath $active -Algorithm SHA256).Hash
+                $h = Get-CachedHash (Get-Item -LiteralPath $active)
                 for ($i = 0; $i -lt $script:Fakes.Count; $i++) {
                     if ($script:Fakes[$i].Hash -eq $h) { $pair[1].SelectedIndex = $i; break }
                 }
             }
         }
 
+        $ipMode = Get-IpsetMode
         $ipsetCount = 0
-        if ((Get-IpsetMode) -eq 'loaded') { $ipsetCount = @([IO.File]::ReadAllLines($IpsetFile) | Where-Object { $_.Trim() }).Count }
-        elseif (Test-Path -LiteralPath $IpsetBackup) { $ipsetCount = @([IO.File]::ReadAllLines($IpsetBackup) | Where-Object { $_.Trim() }).Count }
-        $ui.IpsetInfo.Text = "Список IP (ipset-all): $ipsetCount записей, режим «$(Get-IpsetMode)»."
+        if ($ipMode -eq 'loaded') { $ipsetCount = Get-LineCount $IpsetFile }
+        elseif (Test-Path -LiteralPath $IpsetBackup) { $ipsetCount = Get-LineCount $IpsetBackup }
+        $ui.IpsetInfo.Text = "Список IP (ipset-all): $ipsetCount записей, режим «$ipMode»."
     } finally {
         $script:Loading = $false
     }
@@ -3022,7 +3073,7 @@ $window.Dispatcher.Add_UnhandledException({
 $jobTimer = New-Object System.Windows.Threading.DispatcherTimer
 $jobTimer.Interval = [TimeSpan]::FromMilliseconds(150)
 $jobTimer.Add_Tick({
-    Update-TuneProgress; Complete-Jobs; Check-Launch
+    Update-TuneProgress; Complete-Jobs; Complete-TaskQuery; Check-Launch
     try { if ($script:ShowEvent -and $script:ShowEvent.WaitOne(0)) { Show-FromTray } } catch { }
 })
 $jobTimer.Start()
