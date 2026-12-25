@@ -12,8 +12,7 @@ $ZDohCacheKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters'
 $ZDohIfKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\InterfaceSpecificParameters'
 
 function Test-ZDohSupported {
-    if (-not (Get-Command Add-DnsClientDohServerAddress -ErrorAction SilentlyContinue)) { return $false }
-    return ([Environment]::OSVersion.Version.Build -ge 20348)
+    return ([Environment]::OSVersion.Version.Build -ge 20348)   # these builds have the DoH cmdlets
 }
 
 # RFC 8484 query for an A record, straight to the resolver's IP (does not depend on the current DNS)

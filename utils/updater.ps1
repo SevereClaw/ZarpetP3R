@@ -670,11 +670,20 @@ function Unregister-ZUpdateTask {
 }
 
 # path of the script the task runs, or $null
+# Arguments of a task's first action, $null = no such task. Over COM: Get-ScheduledTask is slow and
+# leaves tens of megabytes of its module in the process.
+function Get-ZTaskArguments([string]$Name) {
+    try {
+        $svc = New-Object -ComObject Schedule.Service
+        $svc.Connect()
+        return [string]$svc.GetFolder('\').GetTask($Name).Definition.Actions.Item(1).Arguments
+    } catch { return $null }
+}
+
 function Get-ZUpdateTaskScript {
-    $t = Get-ScheduledTask -TaskName $ZUpdTask -ErrorAction SilentlyContinue
-    if (-not $t) { return $null }
-    $a = @($t.Actions)[0]
-    if ($a -and $a.Arguments -match '-File "([^"]+)"') { return $Matches[1] }
+    $a = Get-ZTaskArguments $ZUpdTask
+    if ($null -eq $a) { return $null }
+    if ($a -match '-File "([^"]+)"') { return $Matches[1] }
     return ''
 }
 

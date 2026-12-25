@@ -31,7 +31,7 @@ function Check([string]$name, [scriptblock]$test) {
 # ------------------------------------------------------------------------ files
 Section 'Файлы сборки'
 foreach ($f in @('service.bat', 'service-gui.bat', 'bin\winws2.exe', 'utils\zapret-gui.ps1', 'utils\autotune.ps1',
-                 'utils\updater.ps1', 'utils\doh.ps1', 'utils\zarpet.ico', 'utils\zarpet-off.ico', 'lua\blobs.lua', 'lua\zapret-lib.lua', 'lua\zapret-antidpi.lua',
+                 'utils\updater.ps1', 'utils\doh.ps1', 'utils\netinfo.ps1', 'utils\zarpet.ico', 'utils\zarpet-off.ico', 'lua\blobs.lua', 'lua\zapret-lib.lua', 'lua\zapret-antidpi.lua',
                  'lists\list-general.txt', 'lists\list-google.txt', 'lists\list-exclude.txt', 'lists\ipset-exclude.txt',
                  'lists\ipset-all.txt')) {
     Check "есть $f" { if (-not (Test-Path -LiteralPath (Join-Path $Root $f))) { 'файла нет' } }
@@ -50,7 +50,7 @@ foreach ($f in $scripts) {
         if ($errs -and $errs.Count) { ($errs | Select-Object -First 3 | ForEach-Object { "строка $($_.Extent.StartLineNumber): $($_.Message)" }) -join '; ' }
     }
 }
-foreach ($f in @('utils\zapret-gui.ps1', 'utils\autotune.ps1', 'utils\updater.ps1', 'utils\doh.ps1')) {
+foreach ($f in @('utils\zapret-gui.ps1', 'utils\autotune.ps1', 'utils\updater.ps1', 'utils\doh.ps1', 'utils\netinfo.ps1')) {
     Check "BOM у $f (кириллица в PowerShell 5.1)" {
         $b = [IO.File]::ReadAllBytes((Join-Path $Root $f))
         if (-not ($b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF)) { 'нет UTF-8 BOM' }
@@ -488,6 +488,13 @@ if ($OnWindows -and $IsAdmin) {
         $loc = @(Get-ZLocationProblems (Join-Path $sys 'zapret'))
         Write-Host ('        место ' + $sys + 'zapret: ' + $(if ($loc.Count) { $loc -join '; ' } else { 'надёжное' }))
     } finally { Remove-Item -LiteralPath $AclParent -Recurse -Force -ErrorAction SilentlyContinue }
+    Check 'задача Планировщика читается через COM' {
+        $n = 'zp3r-test-' + [guid]::NewGuid().ToString('N')
+        if ($null -ne (Get-ZTaskArguments $n)) { return 'нашлась несуществующая задача' }
+        $null = Register-ScheduledTask -TaskName $n -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-File "C:\a b\x.ps1" -Tray')
+        try { $a = Get-ZTaskArguments $n } finally { Unregister-ScheduledTask -TaskName $n -Confirm:$false }
+        if ($a -ne '-File "C:\a b\x.ps1" -Tray') { return "прочитано: $a" }
+    }
 } else { Skip 'проверка и закрытие прав' 'нужны Windows и права администратора' }
 
 # ------------------------------------------------------------------------ release lookup without the API

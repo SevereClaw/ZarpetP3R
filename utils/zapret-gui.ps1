@@ -14,8 +14,6 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------- bootstrap
-function MM([string]$t) { if ($env:ZP3R_MEM) { $p=[Diagnostics.Process]::GetCurrentProcess(); $h0=[GC]::GetTotalMemory($false)/1MB; [IO.File]::AppendAllText($env:ZP3R_MEM, ("{0,-22} private {1,4:N0} ws {2,4:N0} heap {3,4:N0} g0 {4} g1 {5} g2 {6}`r`n" -f $t,($p.PrivateMemorySize64/1MB),($p.WorkingSet64/1MB),$h0,[GC]::CollectionCount(0),[GC]::CollectionCount(1),[GC]::CollectionCount(2))) } }
-MM 'start'
 $Root  = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $Bin   = Join-Path $Root 'bin'
 $Lists = Join-Path $Root 'lists'
@@ -137,13 +135,13 @@ try {
     try { $script:ShowEvent = New-Object Threading.EventWaitHandle($false, [Threading.EventResetMode]::AutoReset, 'Local\ZarpetP3R-Show') } catch { }
 }
 
+$NetInfoLib = Join-Path $Utils 'netinfo.ps1'
 $AutoTuneLib = Join-Path $Utils 'autotune.ps1'
 if (-not (Test-Path -LiteralPath $AutoTuneLib)) {
     Show-FatalError "Не найден utils\autotune.ps1. Распакуйте архив целиком."
     exit 1
 }
 . $AutoTuneLib
-MM 'libs, wpf'
 
 # ---------------------------------------------------------------- XAML
 $xaml = @'
@@ -1291,7 +1289,6 @@ try {
     exit 1
 }
 
-MM 'xaml'
 $ui = @{}
 foreach ($m in [regex]::Matches($xaml, 'x:Name="([^"]+)"')) {
     $n = $m.Groups[1].Value
@@ -1370,7 +1367,6 @@ function Play-Sfx([string]$name) {
 }
 Load-Sfx
 
-MM 'sfx'
 # ---------------------------------------------------------------- log / toast / confirm
 $LogDir = Join-Path $Utils 'logs'
 function Write-Log([string]$text) {
@@ -1745,33 +1741,12 @@ function Get-LineCount([string]$path) {
     return $script:CountCache[$key]
 }
 
-# scheduled tasks are slow to query (CIM): ask in the background, fill in when ready
-$script:TaskQ = $null
-function Start-TaskQuery {
-    if ($script:TaskQ) { return }
-    $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
-    $rs.SessionStateProxy.SetVariable('Names', @($ZUpdTask, $AsTask))
-    $ps = [powershell]::Create(); $ps.Runspace = $rs
-    $null = $ps.AddScript({
-        $r = @{}
-        foreach ($n in $Names) { $r[$n] = [bool](Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue) }
-        $r
-    })
-    $script:TaskQ = [pscustomobject]@{ PS = $ps; RS = $rs; H = $ps.BeginInvoke() }
-}
-function Complete-TaskQuery {
-    $q = $script:TaskQ
-    if (-not $q -or -not $q.H.IsCompleted) { return }
-    $script:TaskQ = $null
-    $r = $null
-    try { $r = @($q.PS.EndInvoke($q.H))[0] } catch { }
-    try { $q.PS.Dispose(); $q.RS.Close(); $q.RS.Dispose() } catch { }
-    if (-not $r) { return }
-    if ($r[$ZUpdTask]) { $ui.UpdTaskInfo.Text = 'Фоновая задача Windows «' + $ZUpdTask + '»: включена (ежедневно и после загрузки). Лог — utils\logs\updater.log.' }
+function Load-TaskState {
+    if ($null -ne (Get-ZTaskArguments $ZUpdTask)) { $ui.UpdTaskInfo.Text = 'Фоновая задача Windows «' + $ZUpdTask + '»: включена (ежедневно и после загрузки). Лог — utils\logs\updater.log.' }
     else { $ui.UpdTaskInfo.Text = 'Фоновая задача Windows: нет.' }
-    $script:Loading = $true
-    try { if ($r[$AsTask]) { $ui.AsOn.IsChecked = $true } else { $ui.AsOff.IsChecked = $true } }
-    finally { $script:Loading = $false }
+    $wasLoading = $script:Loading; $script:Loading = $true
+    try { if ($null -ne (Get-ZTaskArguments $AsTask)) { $ui.AsOn.IsChecked = $true } else { $ui.AsOff.IsChecked = $true } }
+    finally { $script:Loading = $wasLoading }
 }
 
 $script:Loading = $false
@@ -1789,7 +1764,7 @@ function Load-Settings {
         switch (Get-WsMode) { 'ws-fake' { $ui.WsFake.IsChecked = $true } 'ws-disorder' { $ui.WsDisorder.IsChecked = $true } 'ws-disorder2' { $ui.WsDisorder2.IsChecked = $true } default { $ui.WsDisabled.IsChecked = $true } }
 
         switch (Get-ZUpdateMode $UpdFile) { 'auto' { $ui.UpdAuto.IsChecked = $true } 'ask' { $ui.UpdOn.IsChecked = $true } default { $ui.UpdOff.IsChecked = $true } }
-        Start-TaskQuery
+        Load-TaskState
         Load-WdPanel
         Load-SndPanel
         Load-VpnPanel
@@ -3354,12 +3329,11 @@ $window.Dispatcher.Add_UnhandledException({
     $_.Handled = $true
 })
 
-MM 'functions'
 # ---------------------------------------------------------------- timers
 $jobTimer = New-Object System.Windows.Threading.DispatcherTimer
 $jobTimer.Interval = [TimeSpan]::FromMilliseconds(150)
 $jobTimer.Add_Tick({
-    Update-TuneProgress; Complete-Jobs; Complete-TaskQuery; Complete-FolderGuard; Check-Launch
+    Update-TuneProgress; Complete-Jobs; Complete-FolderGuard; Check-Launch
     if ($script:DohPending -and $script:Jobs.Count -eq 0 -and -not $script:TuneSync) { $dp = $script:DohPending; $script:DohPending = $null; Start-DohEnable $dp }
     try { if ($script:ShowEvent -and $script:ShowEvent.WaitOne(0)) { Show-FromTray } } catch { }
     $ms = 600; if ($window.IsVisible -or $script:Jobs.Count -or $script:TuneSync) { $ms = 150 }
@@ -3376,10 +3350,9 @@ $statusTimer.Start()
 # ---------------------------------------------------------------- autostart
 $AsTask = 'ZarpetP3R Tray'
 function Get-AutostartScript {
-    $t = Get-ScheduledTask -TaskName $AsTask -ErrorAction SilentlyContinue
-    if (-not $t) { return $null }
-    $a = @($t.Actions)[0]
-    if ($a -and $a.Arguments -match '-File "([^"]+)"') { return $Matches[1] }
+    $a = Get-ZTaskArguments $AsTask
+    if ($null -eq $a) { return $null }
+    if ($a -match '-File "([^"]+)"') { return $Matches[1] }
     return ''
 }
 function Set-Autostart([bool]$on) {
@@ -3396,7 +3369,7 @@ function Set-Autostart([bool]$on) {
         $principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest
         $null = Register-ScheduledTask -TaskName $AsTask -Action $action -Trigger $trigger -Settings $settings `
             -Principal $principal -Description 'ZarpetP3R: start in the tray at logon' -Force
-    } elseif (Get-ScheduledTask -TaskName $AsTask -ErrorAction SilentlyContinue) {
+    } elseif ($null -ne (Get-ZTaskArguments $AsTask)) {
         Unregister-ScheduledTask -TaskName $AsTask -Confirm:$false
     }
 }
@@ -3436,9 +3409,8 @@ function Start-FolderGuard {
         $o.Location = @(Get-ZLocationProblems $Root)
         if ($o.Location.Count) {
             foreach ($t in $Tasks) {
-                $task = Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
-                $args0 = [string](@($task.Actions)[0].Arguments)
-                if ($task -and $args0.IndexOf($Root + '\', [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                $args0 = [string](Get-ZTaskArguments $t)
+                if ($args0.IndexOf($Root + '\', [StringComparison]::OrdinalIgnoreCase) -ge 0) {
                     try { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction Stop; $o.Removed += $t } catch { }
                 }
             }
@@ -3467,7 +3439,7 @@ function Complete-FolderGuard {
         Write-Log ('Внимание: папку zapret может подменить программа без прав администратора (' + $o.Location[0] + '). Перенесите её, например, в C:\zapret.')
         if ($o.Removed.Count) {
             Write-Log ('Пока папка здесь, отключено: ' + (($o.Removed | ForEach-Object { if ($_ -eq $ZUpdTask) { 'фоновое обновление' } else { 'автозапуск в трей' } }) -join ', ') + '.')
-            Update-TaskInfo; Start-TaskQuery
+            Load-TaskState
         }
         Show-Toast 'НЕНАДЁЖНОЕ МЕСТО' 'перенесите zapret в C:\zapret' $true
     }
@@ -3674,8 +3646,6 @@ $wdTimer.Start()
 $VpnFile      = Join-Path $Utils 'vpn.txt'
 $VpnPauseFile = Join-Path $Utils 'vpn_paused.txt'
 $VpnDefaultProcs = @('xray', 'v2ray', 'sing-box', 'mihomo', 'clash-meta', 'clash', 'hysteria', 'hysteria2', 'tuic-client', 'nekobox_core', 'naive')
-# virtual adapters that hold a default route but are not VPNs
-$VpnIgnoreRx = '(?i)Hyper-V|vEthernet|VirtualBox|VMware|Loopback|Npcap|PPPoE|Bluetooth|Docker|WSL'
 
 function Get-VpnConfig {
     $c = @{ Mode = 'pause'; Procs = @($VpnDefaultProcs) }
@@ -3701,8 +3671,8 @@ $script:VpnJob = $null
 $script:VpnPausedCtx = $null     # 'service' or 'manual=<strategy>' while we keep the bypass paused
 if (Test-Path -LiteralPath $VpnPauseFile) { try { $script:VpnPausedCtx = ([IO.File]::ReadAllText($VpnPauseFile)).Trim() } catch { } }
 
-# The detection loads the network cmdlets into a new runspace (tens of megabytes, a second of CPU), so it
-# runs only when addresses, default routes or the watched programs change, and every 5 minutes just in case.
+# The detection is a separate short process: the network cmdlets take tens of megabytes and stay loaded in the
+# process that used them. It costs a second of CPU, so it runs only when addresses, default routes or the watched programs change, and every 5 minutes just in case.
 $script:NetStamp = $null
 $script:NetNext = [datetime]::MinValue
 try { [ZarpetP3R.Shell]::WatchNetwork() } catch { }
@@ -3720,46 +3690,30 @@ function Test-NetDirty {
 $script:MemNext = (Get-Date).AddSeconds(40)
 function Clear-Memory {
     $script:MemNext = (Get-Date).AddMinutes(10)
-    MM 'before release'; try { [ZarpetP3R.Shell]::ReleaseMemory() } catch { }; MM 'after release'
+    try { [ZarpetP3R.Shell]::ReleaseMemory() } catch { }
 }
 
 function Start-VpnDetect {
     if ($script:VpnJob) { return }
-    $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
-    $rs.SessionStateProxy.SetVariable('Procs', @($script:Vpn.Procs))
-    $rs.SessionStateProxy.SetVariable('IgnoreRx', $VpnIgnoreRx)
-    $ps = [powershell]::Create(); $ps.Runspace = $rs
-    $null = $ps.AddScript($NetIdCode + "`n" + {
-        $hits = @()
-        try {
-            $routes = @(Get-NetRoute -AddressFamily IPv4 -ErrorAction Stop |
-                Where-Object { $_.DestinationPrefix -in @('0.0.0.0/0', '0.0.0.0/1', '128.0.0.0/1') })
-            $idx = @($routes | ForEach-Object { $_.InterfaceIndex } | Sort-Object -Unique)
-            foreach ($a in @(Get-NetAdapter -IncludeHidden -ErrorAction Stop)) {
-                if ($a.Status -ne 'Up' -or $idx -notcontains $a.ifIndex) { continue }
-                if ($a.HardwareInterface) { continue }                       # the real network card
-                if (("$($a.Name) $($a.InterfaceDescription)") -match $IgnoreRx) { continue }
-                $hits += [string]$a.Name
-            }
-        } catch { }
-        foreach ($p in $Procs) {
-            if ($p -and (Get-Process -Name $p -ErrorAction SilentlyContinue)) { $hits += "$p.exe" }
-        }
-        [pscustomobject]@{ Hits = @($hits); Net = (Get-NetIdentity) }
-    }.ToString())
-    $script:VpnJob = [pscustomobject]@{ PS = $ps; RS = $rs; H = $ps.BeginInvoke() }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo 'powershell.exe', ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $NetInfoLib + '" -Detect -Procs "' + ($script:Vpn.Procs -join ',') + '"')
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true
+    try { $script:VpnJob = [pscustomobject]@{ P = [Diagnostics.Process]::Start($psi); At = (Get-Date) } } catch { Write-Log ('Определение сети: ' + $_.Exception.Message) }
 }
 
 function Complete-VpnDetect {
     $j = $script:VpnJob
-    if (-not $j -or -not $j.H.IsCompleted) { return }
+    if (-not $j) { return }
+    if (-not $j.P.HasExited) {
+        if (((Get-Date) - $j.At).TotalSeconds -gt 60) { try { $j.P.Kill() } catch { } }
+        return
+    }
     $script:VpnJob = $null
-    $hits = @(); $net = $null
-    try {
-        $o = @($j.PS.EndInvoke($j.H))[0]
-        if ($o) { $hits = @($o.Hits | Where-Object { $_ }); $net = $o.Net }
-    } catch { }
-    try { $j.PS.Dispose(); $j.RS.Close(); $j.RS.Dispose() } catch { }
+    $o = $null
+    # base64 of UTF-8 JSON: network names do not survive the console code page
+    try { $o = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($j.P.StandardOutput.ReadToEnd().Trim())) | ConvertFrom-Json } catch { }
+    $j.P.Dispose()
+    if (-not $o) { $script:NetStamp = $null; return }   # failed: nothing is known, try again
+    $hits = @($o.Hits | Where-Object { $_ }); $net = $o.Net
     $active = $hits.Count -gt 0
     $was = $script:VpnActive
     $script:VpnActive = $active
@@ -3917,35 +3871,7 @@ $ui.BtnDohOff.Add_Click({ Ask-Confirm 'Вернуть прежние настр�
 
 # ---------------------------------------------------------------- network & ISP: auto setup, per-network strategy
 # Identity of the network we are on: the router (gateway MAC) behind the real network card.
-$NetIdCode = @'
-function Get-NetIdentity {
-    try {
-        $best = $null
-        foreach ($rt in @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -AddressFamily IPv4 -ErrorAction Stop)) {
-            $gw = [string]$rt.NextHop
-            if (-not $gw -or $gw -eq '0.0.0.0') { continue }
-            $a = Get-NetAdapter -InterfaceIndex $rt.ifIndex -ErrorAction SilentlyContinue
-            if (-not $a -or $a.Status -ne 'Up' -or -not $a.HardwareInterface) { continue }
-            $ipi = Get-NetIPInterface -InterfaceIndex $rt.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue
-            $m = [int]$rt.RouteMetric; if ($ipi) { $m += [int]$ipi.InterfaceMetric }
-            if (-not $best -or $m -lt $best.M) { $best = @{ M = $m; Gw = $gw; If = [int]$rt.ifIndex; A = $a; Mtu = $(if ($ipi) { [int]$ipi.NlMtu } else { 0 }) } }
-        }
-        if (-not $best) { return $null }
-        $mac = ''
-        $nb = @(Get-NetNeighbor -IPAddress $best.Gw -ErrorAction SilentlyContinue)[0]
-        if ($nb -and $nb.LinkLayerAddress -and $nb.LinkLayerAddress -notmatch '^(00-){5}00$|^(FF-){5}FF$') { $mac = ([string]$nb.LinkLayerAddress).ToUpper() }
-        $name = ''
-        $pr = @(Get-NetConnectionProfile -InterfaceIndex $best.If -ErrorAction SilentlyContinue)[0]
-        if ($pr) { $name = [string]$pr.Name }
-        $desc = "$($best.A.PhysicalMediaType) $($best.A.InterfaceDescription)"
-        $type = 'Ethernet'
-        if ($desc -match '(?i)802\.11|wireless|wi-?fi|wlan') { $type = 'Wi-Fi' }
-        elseif ($desc -match '(?i)rndis|remote ndis|mobile|wwan|modem') { $type = 'модем' }
-        $key = if ($mac) { 'mac:' + $mac } else { 'gw:' + $best.Gw + '|' + $name }
-        [pscustomobject]@{ Key = $key; Gateway = $best.Gw; Mac = $mac; Name = $name; Type = $type; Mtu = $best.Mtu; IfIndex = $best.If }
-    } catch { $null }
-}
-'@
+$NetIdCode = ". '" + ($NetInfoLib -replace "'", "''") + "'"
 
 # Full probe for the setup: provider, router model, DNS tampering, IPv6
 $NetProbeWork = {
@@ -4296,7 +4222,6 @@ $updTimer.Interval = [TimeSpan]::FromHours(6)
 $updTimer.Add_Tick({ if ((Get-ZUpdateMode $UpdFile) -ne 'off' -and $script:Jobs.Count -eq 0) { Check-Version 'timer' } })
 $updTimer.Start()
 
-MM 'tray'
 # ---------------------------------------------------------------- init
 $ErrorActionPreference = 'Continue'
 try { Ensure-UserLists } catch { }
@@ -4314,16 +4239,12 @@ if (-not $preselect) { $preselect = Get-ManualStrategy }
 if ($preselect -and ($strategies -contains $preselect)) { $ui.StrategyList.SelectedItem = $preselect }
 elseif ($strategies.Count) { $ui.StrategyList.SelectedIndex = 0 }
 
-MM 'before settings'
 $script:LastTsRow = $null
-Load-Settings
-MM 'settings'
 Update-BackupInfo
 Refresh-Status -Full
 Write-Log "Готов. Стратегий найдено: $($strategies.Count). Папка: $Root"
 if ($Root -match '[а-яА-ЯёЁ]') { Write-Log 'Внимание: в пути есть кириллица — если обход не работает, перенесите папку в C:\zapret' }
 
-MM 'init done'
 $script:SessionStarted = $false
 function Start-Session {
     if ($script:SessionStarted) { return }
@@ -4457,7 +4378,7 @@ if ($SelfTest) {
     $steps['VPN: определение'] = {
         Start-VpnDetect
         $t0 = Get-Date
-        while (-not $script:VpnJob.H.IsCompleted -and ((Get-Date) - $t0).TotalSeconds -lt 30) { Start-Sleep -Milliseconds 200 }
+        while (-not $script:VpnJob.P.HasExited -and ((Get-Date) - $t0).TotalSeconds -lt 30) { Start-Sleep -Milliseconds 200 }
         $script:Vpn.Mode = 'ignore'   # never touch services on the CI machine
         Complete-VpnDetect
         Write-Output ('      ' + $ui.VpnInfo.Text)
