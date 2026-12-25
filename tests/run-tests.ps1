@@ -31,7 +31,7 @@ function Check([string]$name, [scriptblock]$test) {
 # ------------------------------------------------------------------------ files
 Section 'Файлы сборки'
 foreach ($f in @('service.bat', 'service-gui.bat', 'bin\winws2.exe', 'utils\zapret-gui.ps1', 'utils\autotune.ps1',
-                 'utils\updater.ps1', 'utils\doh.ps1', 'utils\zarpet.ico', 'lua\blobs.lua', 'lua\zapret-lib.lua', 'lua\zapret-antidpi.lua',
+                 'utils\updater.ps1', 'utils\doh.ps1', 'utils\zarpet.ico', 'utils\zarpet-off.ico', 'lua\blobs.lua', 'lua\zapret-lib.lua', 'lua\zapret-antidpi.lua',
                  'lists\list-general.txt', 'lists\list-google.txt', 'lists\list-exclude.txt', 'lists\ipset-exclude.txt',
                  'lists\ipset-all.txt')) {
     Check "есть $f" { if (-not (Test-Path -LiteralPath (Join-Path $Root $f))) { 'файла нет' } }
@@ -125,6 +125,24 @@ foreach ($b in $bats) {
             if ($n -notlike '*-user.txt' -and -not (Test-Path -LiteralPath (Join-Path $Root "lists\$n"))) { return "нет lists\$n" }
         }
     }
+}
+Check 'профиль Auto TLS: есть везде, ниже остальных TCP-профилей, действия как у Domain TLS' {
+    $bad = @()
+    foreach ($b in $bats) {
+        $s = Read-Strategy $b.FullName; $orig = Get-StrategyText $s
+        $n = @($s.Profiles | ForEach-Object { $_.Name })
+        $i = [array]::IndexOf($n, 'Auto TLS')
+        if ($i -lt 0) { $bad += "$($b.Name): нет профиля"; continue }
+        if ($n[$i + 1] -ne 'GameFilter TCP' -or $i -lt [array]::IndexOf($n, 'IP TLS') -or $i -lt [array]::IndexOf($n, 'Domain TLS')) { $bad += "$($b.Name): не на месте" }
+        if ((@(Get-ProfileActions $s 'Auto TLS') -join '|') -ne (@(Get-ProfileActions $s 'Domain TLS') -join '|')) { $bad += "$($b.Name): действия разошлись с Domain TLS" }
+        if (-not (Remove-AutoProfile $s) -or (Get-StrategyText $s) -match 'AutoList') { $bad += "$($b.Name): не убирается" }
+        if (-not (Add-AutoProfile $s) -or (Get-StrategyText $s) -ne $orig) { $bad += "$($b.Name): после удаления и вставки текст другой" }
+    }
+    if ($bad.Count) { ($bad -join '; ') + '. Исправить: pwsh .github/scripts/auto-profile.ps1' }
+}
+Check 'во время подбора автосписок не пополняется' {
+    $copy = New-StrategyRunCopy ([IO.File]::ReadAllText($bats[0].FullName)) 'probe'
+    try { if ([IO.File]::ReadAllText($copy) -match 'AutoList') { 'в пробном запуске остался автосписок' } } finally { Remove-Item -LiteralPath $copy -Force }
 }
 Check 'lua из service.bat (YouTube WS) на месте' {
     $miss = @([regex]::Matches($svc, 'lua\\([A-Za-z0-9_.-]+\.lua)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique |
@@ -378,6 +396,15 @@ try {
         $res = Install-ZUpdatePackage -Root $r1 -ZipPath $rel.Zip -Digest $rel.Digest -NoServiceStop
         if (-not $res.Ok -or (Get-ZLocalVersion $r1) -ne '2.0.0-p5r.2') { return $res.Log }
         if (Get-ZSkippedVersion $r1) { return 'отметка о пропуске не снята' }
+    }
+    Check 'откат на версию без автосписка: свои стратегии остаются рабочими' {
+        $s = Read-Strategy (Join-Path $Root 'general.bat')
+        TWrite $r1 'general (CUSTOM auto).bat' (Get-StrategyText $s)
+        $null = Remove-AutoProfile $s
+        $res = Invoke-ZRollback -Root $r1 -NoServiceStop
+        if (-not $res.Ok) { return $res.Log }
+        if ((TRead $r1 'general (CUSTOM auto).bat') -ne (Get-StrategyText $s)) { return 'профиль Auto TLS не убран' }
+        if ((TRead $r1 'general (CUSTOM my).bat') -ne 'custom') { return 'изменена чужая стратегия' }
     }
 
     Check 'сбой посреди обновления — всё возвращается' {

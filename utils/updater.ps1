@@ -506,6 +506,14 @@ function Invoke-ZRollback([string]$Root = $ZUpdRoot, [switch]$NoServiceStop) {
         $log.Add('Не удалось вернуть: ' + ($failed -join ', ') + '. Резервная копия оставлена — попробуйте ещё раз.')
         return [pscustomobject]@{ Ok = $false; Failed = $failed; Log = ($log -join "`r`n"); Version = $info.From; Skipped = $info.To }
     }
+    # the user's own strategies keep working with a version that does not know the "Auto TLS" profile
+    if ([IO.File]::ReadAllText((Join-ZPath $Root 'service.bat')) -notmatch 'AutoListTCP') {
+        foreach ($f in @(Get-ChildItem -LiteralPath $Root -Filter 'general (CUSTOM*.bat' -File)) {
+            $t = [IO.File]::ReadAllText($f.FullName)
+            $c = [regex]::Replace($t, '(?ms)^--name="Auto TLS".*?^--new \^\r?\n(\r?\n)?', '')
+            if ($c -ne $t) { [IO.File]::WriteAllText($f.FullName, $c, [Text.Encoding]::ASCII) }
+        }
+    }
     [IO.File]::WriteAllText((Join-ZPath $Root $ZUpdSkip), $info.To)
     Remove-Item -LiteralPath $bk -Recurse -Force -ErrorAction SilentlyContinue
     $log.Add("Возвращена версия $($info.From): файлов $n, убрано новых $nDel.")

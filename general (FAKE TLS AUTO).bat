@@ -103,6 +103,19 @@ start "zapret: %~n0" /min "%BIN%winws2.exe" --wf-tcp-out=80,443,2053,2083,2087,2
 --lua-desync=multidisorder:pos=1,midsld ^
 --new ^
 
+--name="Auto TLS" ^
+--filter-tcp=%AutoListTCP% ^
+%AutoListOptions% ^
+--import=h ^
+--payload=tls_client_hello ^
+--lua-desync=fake:blob=zero4:tcp_seq=-10000:tcp_ack=-66000:repeats=11 ^
+--lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_seq=-10000:tcp_ack=-66000:repeats=11 ^
+--lua-desync=multidisorder:pos=1,midsld ^
+--payload=http_req ^
+--lua-desync=fake:blob=tls_sferum:tcp_seq=-10000:tcp_ack=-66000:repeats=11 ^
+--lua-desync=multidisorder:pos=1,midsld ^
+--new ^
+
 --name="GameFilter TCP" ^
 --filter-tcp=%GameFilterTCP% ^
 --ipset="%LISTS%ipset-all.txt" ^

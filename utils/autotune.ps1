@@ -83,6 +83,35 @@ function Set-ProfileActions($s, [string]$ProfileName, [string[]]$Actions) {
 
 function Get-StrategyText($s) { ($s.Lines -join "`r`n") + "`r`n" }
 
+# "Auto TLS": the last TCP profile for sites that are in no list. winws2 watches them (--hostlist-auto),
+# writes the blocked ones to lists\list-auto-user.txt and applies the "Domain TLS" actions to them.
+# It takes every site with a known name, so it must stay below the other 80/443 profiles.
+$AutoProfile = 'Auto TLS'
+function Remove-AutoProfile($s) {
+    $a = -1
+    for ($i = 0; $i -lt $s.Lines.Count; $i++) { if ($s.Lines[$i].StartsWith('--name="' + $AutoProfile + '"')) { $a = $i; break } }
+    if ($a -lt 0) { return $false }
+    $b = $a
+    while ($b -lt $s.Lines.Count -and $s.Lines[$b] -notmatch '^--new\b') { $b++ }
+    if ($b -ge $s.Lines.Count) { throw "Профиль «$AutoProfile» не заканчивается строкой --new" }
+    if ($b + 1 -lt $s.Lines.Count -and $s.Lines[$b + 1].Trim() -eq '') { $b++ }
+    $s.Lines.RemoveRange($a, $b - $a + 1)
+    Update-StrategyIndex $s
+    return $true
+}
+function Add-AutoProfile($s) {
+    $null = Remove-AutoProfile $s
+    $acts = @(Get-ProfileActions $s 'Domain TLS')
+    $at = -1
+    for ($i = 0; $i -lt $s.Lines.Count; $i++) { if ($s.Lines[$i].StartsWith('--name="GameFilter TCP"')) { $at = $i; break } }
+    if (-not $acts.Count -or $at -lt 0) { return $false }
+    $new = @("--name=`"$AutoProfile`" ^", '--filter-tcp=%AutoListTCP% ^', '%AutoListOptions% ^', '--import=h ^') +
+           @($acts | ForEach-Object { "$_ ^" }) + @('--new ^', '')
+    $s.Lines.InsertRange($at, [string[]]$new)
+    Update-StrategyIndex $s
+    return $true
+}
+
 function Save-Strategy($s, [string]$Path) {
     [IO.File]::WriteAllText($Path, (Get-StrategyText $s), [Text.Encoding]::ASCII)
 }
@@ -91,7 +120,10 @@ function Save-Strategy($s, [string]$Path) {
 function New-StrategyRunCopy([string]$Text, [string]$Kind, [string]$Title = 'tune') {
     if (-not $Text.Contains($ZStart)) { throw 'Неизвестный формат стратегии: не найдена строка запуска winws2' }
     switch ($Kind) {
-        'probe' { $Text = $Text.Replace($ZStart, 'start "zapret-tune" /b "%BIN%winws2.exe"') }
+        'probe' {
+            # no auto list while strategies are being compared: a weak one would fill it with sites that work
+            $Text = $Text.Replace($ZStart, 'start "zapret-tune" /b "%BIN%winws2.exe"').Replace('%AutoListTCP%', '12').Replace('%AutoListOptions%', '')
+        }
         'check' { $Text = $Text.Replace($ZStart, '"%BIN%winws2.exe" --dry-run') }
         'debug' {
             $Text = $Text.Replace($ZStart, 'start "zapret: ' + $Title + '" /min "%BIN%winws2.exe" --debug=@"%~dp0utils\logs\winws2-debug.log"')

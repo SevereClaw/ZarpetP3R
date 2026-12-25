@@ -46,9 +46,46 @@ if (-not $SelfTest -and -not $principal.IsInRole([Security.Principal.WindowsBuil
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 # Own taskbar button and icon instead of grouping under powershell.exe
 try {
-    Add-Type -Namespace ZarpetP3R -Name Shell -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id);'
+    Add-Type -Namespace ZarpetP3R -Name Shell -MemberDefinition @"
+[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id);
+[DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+[DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr process, IntPtr min, IntPtr max);
+[DllImport("iphlpapi.dll")] static extern int GetIpForwardTable(byte[] table, ref int size, bool order);
+static int changes;
+public static void ReleaseMemory() {
+    System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+    GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+    SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
+}
+public static void WatchNetwork() {
+    System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += delegate { System.Threading.Interlocked.Increment(ref changes); };
+}
+// changes when an address, a default route or one of the watched processes appears or goes away
+public static string NetStamp(string[] processes) {
+    var sb = new System.Text.StringBuilder(changes.ToString());
+    int size = 0;
+    GetIpForwardTable(null, ref size, false);
+    byte[] t = new byte[size + 1120]; size = t.Length;
+    if (GetIpForwardTable(t, ref size, false) == 0) {
+        int n = BitConverter.ToInt32(t, 0);
+        for (int i = 0, o = 4; i < n; i++, o += 56) {
+            uint dest = BitConverter.ToUInt32(t, o), mask = BitConverter.ToUInt32(t, o + 4);
+            if ((dest == 0 && (mask == 0 || mask == 0x80)) || (dest == 0x80 && mask == 0x80))
+                sb.Append('|').Append(dest).Append('/').Append(mask).Append('>').Append(BitConverter.ToUInt32(t, o + 12)).Append('@').Append(BitConverter.ToUInt32(t, o + 16));
+        }
+    }
+    var want = new System.Collections.Generic.HashSet<string>(processes ?? new string[0], StringComparer.OrdinalIgnoreCase);
+    var found = new System.Collections.Generic.SortedSet<string>();
+    foreach (var p in System.Diagnostics.Process.GetProcesses()) { if (want.Contains(p.ProcessName)) found.Add(p.ProcessName); p.Dispose(); }
+    foreach (string f in found) sb.Append('|').Append(f);
+    return sb.ToString();
+}
+"@
     [void][ZarpetP3R.Shell]::SetCurrentProcessExplicitAppUserModelID('SevereClaw.ZarpetP3R')
 } catch { }
+
+# Flat shapes need no GPU, and the graphics driver takes tens of megabytes in every process that uses it
+[System.Windows.Media.RenderOptions]::ProcessRenderMode = [System.Windows.Interop.RenderMode]::SoftwareOnly
 
 function Show-FatalError([string]$msg) {
     [System.Windows.MessageBox]::Show($msg, 'ZAPRET GUI', 'OK', 'Error') | Out-Null
@@ -768,6 +805,24 @@ $xaml = @'
                 <WrapPanel x:Name="PresetChips"/>
                 <StackPanel x:Name="PresetInfo" Margin="0,2,0,0"/>
                 <Border Style="{StaticResource P5Label}">
+                  <TextBlock Style="{StaticResource P5LabelText}" Text="АВТОСПИСОК"/>
+                </Border>
+                <TextBlock Style="{StaticResource Hint}" Text="Вы заходите на сайт, а он заблокирован — программа замечает это сама (соединение сбрасывается или молчит), добавляет домен сюда и включает для него обход. Обычно хватает двух неудачных попыток: подождите пару секунд и обновите страницу. Не поможет, если сайт заблокирован по IP или подменён DNS."/>
+                <WrapPanel>
+                  <RadioButton x:Name="AlOn" GroupName="Al" Style="{StaticResource P5Chip}" Content="ВКЛ"/>
+                  <RadioButton x:Name="AlOff" GroupName="Al" Style="{StaticResource P5Chip}" Content="ВЫКЛ"/>
+                </WrapPanel>
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Right" Width="210">
+                    <Button x:Name="BtnAlExclude" Style="{StaticResource P5Btn}" Content="→ В ИСКЛЮЧЕНИЯ" FontSize="15" Height="36"
+                            ToolTip="Убрать выбранный сайт из автосписка и больше никогда не применять к нему обход"/>
+                    <Button x:Name="BtnAlClear" Style="{StaticResource P5Btn}" Content="ОЧИСТИТЬ" FontSize="15" Height="36"/>
+                  </StackPanel>
+                  <ListBox x:Name="AutoDomains" Height="100" Margin="0,4,12,4" Background="#E6E3DC" BorderBrush="#0B0B0B" BorderThickness="0,0,0,3"
+                           FontFamily="Consolas" FontSize="13" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+                </DockPanel>
+                <TextBlock x:Name="AlInfo" Style="{StaticResource Hint}" Text=""/>
+                <Border Style="{StaticResource P5Label}">
                   <TextBlock Style="{StaticResource P5LabelText}" Text="ИГРЫ"/>
                 </Border>
                 <DockPanel>
@@ -1065,7 +1120,7 @@ $xaml = @'
         <Grid Grid.Row="2" Margin="6,18,0,0">
           <Border Background="#141414" BorderBrush="#E1121A" BorderThickness="6,0,0,0">
             <TextBox x:Name="LogBox" Background="Transparent" BorderThickness="0" Foreground="#C9C6BF" FontFamily="Consolas" FontSize="12"
-                     IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Padding="10,6" CaretBrush="Transparent"
+                     IsReadOnly="True" IsUndoEnabled="False" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Padding="10,6" CaretBrush="Transparent"
                      SelectionBrush="#E1121A"/>
           </Border>
           <Border Background="#E1121A" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-12,14,0" Padding="8,1,10,1">
@@ -1322,6 +1377,10 @@ function Write-Log([string]$text) {
         [void]$sb.Append("[$stamp] $line`r`n")
     }
     if ($sb.Length -eq 0) { return }
+    if ($ui.LogBox.Text.Length -gt 60000) {
+        $old = $ui.LogBox.Text
+        $ui.LogBox.Text = $old.Substring($old.IndexOf("`n", 30000) + 1)   # the whole log stays in the file
+    }
     $ui.LogBox.AppendText($sb.ToString())
     $ui.LogBox.ScrollToEnd()
     try {
@@ -1390,8 +1449,19 @@ $script:BusyButtons = @('BtnRun','BtnStop','BtnInstall','BtnRemove','BtnRestart'
                         'BtnRunLog','BtnTuneStart','BtnTuneRun','BtnTuneInstall','BtnTuneEdit','BtnBldCheck','BtnBldSave','BtnBldSaveRun',
                         'BtnBldDelete','BtnListsSave','BtnGfSave','BtnFakeSave')
 
+$script:BusyShown = $false
 function Update-Busy {
     $busy = $script:Jobs.Count -gt 0
+    if ($busy -ne $script:BusyShown) {
+        $script:BusyShown = $busy
+        $spin = $null
+        if ($busy) {
+            $spin = New-Object System.Windows.Media.Animation.DoubleAnimation
+            $spin.From = 0; $spin.To = 360; $spin.Duration = New-Duration 900
+            $spin.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
+        }
+        $ui.BusySpin.BeginAnimation([System.Windows.Media.RotateTransform]::AngleProperty, $spin)
+    }
     if ($busy) { $ui.BusyPanel.Visibility = 'Visible' } else { $ui.BusyPanel.Visibility = 'Collapsed' }
     $ui.BtnTuneStop.IsEnabled = [bool]$script:TuneSync
     $ui.BtnTuneReport.IsEnabled = [bool]($script:TuneResult -and $script:TuneResult.Report)
@@ -1664,7 +1734,7 @@ function Get-LineCount([string]$path) {
     $key = $f.FullName + '|' + $f.Length + '|' + $f.LastWriteTimeUtc.Ticks
     if (-not $script:CountCache.ContainsKey($key)) {
         $n = 0
-        foreach ($l in [IO.File]::ReadAllLines($path)) { if ($l.Trim().Length) { $n++ } }
+        foreach ($l in [IO.File]::ReadLines($path)) { if ($l.Trim().Length) { $n++ } }
         $script:CountCache[$key] = $n
     }
     return $script:CountCache[$key]
@@ -2379,7 +2449,85 @@ function Load-ListsPanel {
             $ex = @([IO.File]::ReadAllLines($UserExcludeFile) | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne $Placeholder })
         }
         $ui.UserExcludes.Text = ($ex -join "`r`n")
+        Load-AutoList
     } finally { $script:PresetLoading = $false }
+}
+
+# ---------------------------------------------------------------- auto list: winws2 finds blocked sites by itself
+$AutoListFile = Join-Path $Lists 'list-auto-user.txt'   # written by winws2 (--hostlist-auto), read again when it changes
+$AutoListMode = Join-Path $Utils 'autolist.txt'         # mode=on|off, read by service.bat; no file = on
+function Get-AutoListOn { -not ((Test-Path -LiteralPath $AutoListMode) -and [IO.File]::ReadAllText($AutoListMode) -match '(?im)^mode=off\s*$') }
+function Read-AutoList {
+    if (-not (Test-Path -LiteralPath $AutoListFile)) { return }
+    $fs = $null
+    try {
+        $fs = [IO.File]::Open($AutoListFile, 'Open', 'Read', 'ReadWrite')
+        $text = (New-Object IO.StreamReader($fs)).ReadToEnd()
+    } finally { if ($fs) { $fs.Dispose() } }
+    $text -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
+}
+function Load-AutoList {
+    $wasLoading = $script:PresetLoading; $script:PresetLoading = $true
+    try {
+        $on = Get-AutoListOn
+        if ($on) { $ui.AlOn.IsChecked = $true } else { $ui.AlOff.IsChecked = $true }
+        $d = @(Read-AutoList)
+        [array]::Reverse($d)
+        $ui.AutoDomains.ItemsSource = $d
+        $ui.BtnAlExclude.IsEnabled = $d.Count -gt 0; $ui.BtnAlClear.IsEnabled = $d.Count -gt 0
+        $ui.AlInfo.Text = $(if ($d.Count) { "Найдено сайтов: $($d.Count), новые сверху." } elseif ($on) { 'Пока пусто: заблокированных сайтов не встретилось.' } else { 'Выключено.' })
+    } finally { $script:PresetLoading = $wasLoading }
+}
+# strategies made in the constructor or by the auto-tune before the auto list existed get the profile too
+function Update-CustomStrategies {
+    foreach ($f in @(Get-ChildItem -LiteralPath $Root -Filter 'general (CUSTOM*.bat' -File)) {
+        try {
+            if ([IO.File]::ReadAllText($f.FullName).Contains('%AutoListTCP%')) { continue }
+            $s = Read-Strategy $f.FullName
+            if (Add-AutoProfile $s) { Save-Strategy $s $f.FullName; Write-Log "Автосписок добавлен в стратегию $($f.BaseName)." }
+        } catch { Write-Log "Автосписок: $($f.BaseName) — $($_.Exception.Message)" }
+    }
+}
+function Set-AutoList([bool]$on) {
+    if ($script:PresetLoading) { return }
+    [IO.File]::WriteAllText($AutoListMode, $(if ($on) { "mode=on`r`n" } else { "mode=off`r`n" }), [Text.Encoding]::ASCII)
+    Write-Log $(if ($on) { 'Автосписок включён: заблокированные сайты будут добавляться сами.' } else { 'Автосписок выключен.' })
+    Load-AutoList
+    if (Test-BypassActive) { Show-RestartNotice }
+}
+function Remove-FromAutoList([string]$name) {
+    # read again right before writing: winws2 may have added a site meanwhile
+    $rest = @(); if ($name) { $rest = @(Read-AutoList | Where-Object { $_ -ne $name }) }
+    [IO.File]::WriteAllText($AutoListFile, $(if ($rest.Count) { ($rest -join "`n") + "`n" } else { '' }), [Text.Encoding]::ASCII)
+    $script:AutoKnown = $null
+}
+function Move-AutoToExclude {
+    $name = [string]$ui.AutoDomains.SelectedItem
+    if (-not $name) { Show-Toast 'СТОП!' 'сначала выберите сайт' $true; return }
+    $ex = @()
+    if (Test-Path -LiteralPath $UserExcludeFile) { $ex = @([IO.File]::ReadAllLines($UserExcludeFile) | Where-Object { $_.Trim() }) }
+    if ($ex -notcontains $name) { $ex += $name }
+    [IO.File]::WriteAllText($UserExcludeFile, ($ex -join "`r`n") + "`r`n", [Text.Encoding]::ASCII)
+    Remove-FromAutoList $name
+    Write-Log "Автосписок: $name — в исключениях, обход к нему не применяется."
+    Load-ListsPanel
+}
+# tells about the sites winws2 has added since the last look
+$script:AutoKnown = $null
+$script:AutoSeen = ''
+function Watch-AutoList {
+    $f = New-Object IO.FileInfo $AutoListFile
+    $seen = ''; if ($f.Exists) { $seen = "$($f.Length)|$($f.LastWriteTimeUtc.Ticks)" }
+    if ($null -ne $script:AutoKnown -and $seen -eq $script:AutoSeen) { return }
+    try { $now = @(Read-AutoList) } catch { return }   # being written: look again on the next tick
+    $new = @(); if ($null -ne $script:AutoKnown) { $new = @($now | Where-Object { $script:AutoKnown -notcontains $_ }) }
+    $script:AutoSeen = $seen; $script:AutoKnown = $now
+    if (-not $new.Count) { return }
+    $text = $new -join ', '
+    Write-Log "Автосписок: $text — сайт заблокирован, обход для него включён. Обновите страницу."
+    Show-TrayTip 'Сайт разблокирован' "$text — обновите страницу."
+    if ($window.IsVisible) { Show-Toast 'РАЗБЛОКИРОВАНО!' $new[0] }
+    if ($ui.PanelLists.Visibility -eq 'Visible') { Load-AutoList }
 }
 
 function Set-PresetEnabled([string]$id, [bool]$on) {
@@ -2998,6 +3146,10 @@ $ui.BtnRunLog.Add_Click({ $s = Get-SelectedStrategy; if ($s) { Start-Strategy $s
 $ui.BtnListsSave.Add_Click({ Save-ListsPanel })
 $ui.BtnListsRestart.Add_Click({ Restart-Current })
 $ui.BtnGoGameFilter.Add_Click({ $ui.NavSettings.IsChecked = $true })
+$ui.AlOn.Add_Checked({ Set-AutoList $true })
+$ui.AlOff.Add_Checked({ Set-AutoList $false })
+$ui.BtnAlExclude.Add_Click({ Move-AutoToExclude })
+$ui.BtnAlClear.Add_Click({ Ask-Confirm 'Очистить автосписок? Заблокированные сайты добавятся снова, когда вы на них зайдёте.' { Remove-FromAutoList ''; Load-AutoList; Write-Log 'Автосписок очищен.' } })
 
 # tune
 $ui.TuneModeParams.Add_Checked({ $ui.TuneBase.IsEnabled = $true; if (-not $ui.TuneBase.SelectedItem) { $ui.TuneBase.SelectedItem = $ui.StrategyList.SelectedItem } })
@@ -3204,18 +3356,15 @@ $jobTimer.Add_Tick({
     Update-TuneProgress; Complete-Jobs; Complete-TaskQuery; Complete-FolderGuard; Check-Launch
     if ($script:DohPending -and $script:Jobs.Count -eq 0 -and -not $script:TuneSync) { $dp = $script:DohPending; $script:DohPending = $null; Start-DohEnable $dp }
     try { if ($script:ShowEvent -and $script:ShowEvent.WaitOne(0)) { Show-FromTray } } catch { }
+    $ms = 600; if ($window.IsVisible -or $script:Jobs.Count -or $script:TuneSync) { $ms = 150 }
+    if ($jobTimer.Interval.TotalMilliseconds -ne $ms) { $jobTimer.Interval = [TimeSpan]::FromMilliseconds($ms) }
 })
 $jobTimer.Start()
 
 $statusTimer = New-Object System.Windows.Threading.DispatcherTimer
 $statusTimer.Interval = [TimeSpan]::FromSeconds(4)
-$statusTimer.Add_Tick({ if ($script:Jobs.Count -eq 0) { Refresh-Status } })
+$statusTimer.Add_Tick({ if ($script:Jobs.Count -eq 0 -and $window.IsVisible) { Refresh-Status } })
 $statusTimer.Start()
-
-$spin = New-Object System.Windows.Media.Animation.DoubleAnimation
-$spin.From = 0; $spin.To = 360; $spin.Duration = New-Duration 900
-$spin.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
-$ui.BusySpin.BeginAnimation([System.Windows.Media.RotateTransform]::AngleProperty, $spin)
 
 
 # ---------------------------------------------------------------- autostart
@@ -3506,8 +3655,10 @@ $wdTimer = New-Object System.Windows.Threading.DispatcherTimer
 $wdTimer.Interval = [TimeSpan]::FromSeconds(10)
 $wdTimer.Add_Tick({
     Complete-VpnDetect
-    if (-not $script:VpnJob) { Start-VpnDetect }
+    if (-not $script:VpnJob -and (Test-NetDirty)) { Start-VpnDetect }
     Complete-WdCheck
+    Watch-AutoList
+    if (-not $window.IsVisible -and -not $script:VpnJob -and -not $script:Jobs.Count -and (Get-Date) -ge $script:MemNext) { Clear-Memory }
     if ($script:Wd.Mode -ne 'off' -and -not $script:WdJob -and (Get-Date) -ge $script:WdState.Next) { Start-WdCheck $false }
     Update-TrayIcon
 })
@@ -3543,6 +3694,28 @@ $script:VpnNames = @()
 $script:VpnJob = $null
 $script:VpnPausedCtx = $null     # 'service' or 'manual=<strategy>' while we keep the bypass paused
 if (Test-Path -LiteralPath $VpnPauseFile) { try { $script:VpnPausedCtx = ([IO.File]::ReadAllText($VpnPauseFile)).Trim() } catch { } }
+
+# The detection loads the network cmdlets into a new runspace (tens of megabytes, a second of CPU), so it
+# runs only when addresses, default routes or the watched programs change, and every 5 minutes just in case.
+$script:NetStamp = $null
+$script:NetNext = [datetime]::MinValue
+try { [ZarpetP3R.Shell]::WatchNetwork() } catch { }
+function Test-NetDirty {
+    try { $stamp = [ZarpetP3R.Shell]::NetStamp([string[]]@($script:Vpn.Procs)) } catch { return $true }
+    $now = Get-Date
+    $changed = $stamp -ne $script:NetStamp
+    if (-not $changed -and $null -ne $script:VpnActive -and -not $script:NetPending -and $now -lt $script:NetNext) { return $false }
+    $script:NetStamp = $stamp
+    # soon after a change look again: the address or the router's MAC may not be there yet
+    if ($changed) { $script:NetNext = $now.AddSeconds(30) } else { $script:NetNext = $now.AddMinutes(5) }
+    return $true
+}
+
+$script:MemNext = (Get-Date).AddSeconds(40)
+function Clear-Memory {
+    $script:MemNext = (Get-Date).AddMinutes(10)
+    try { [ZarpetP3R.Shell]::ReleaseMemory() } catch { }
+}
 
 function Start-VpnDetect {
     if ($script:VpnJob) { return }
@@ -4024,6 +4197,7 @@ function Show-FromTray {
 
 function Hide-ToTray {
     $window.Hide()
+    $script:MemNext = Get-Date   # give the memory back on the next tick
     if (-not $script:TrayHinted) {
         $script:TrayHinted = $true
         Show-TrayTip 'ZarpetP3R в трее' 'Двойной клик по значку — открыть. Правый клик — меню.'
@@ -4050,20 +4224,11 @@ function Update-TrayMenu {
 }
 
 $script:TrayIconOn = $null; $script:TrayIconOff = $null; $script:TrayIconState = $null
-function New-GrayIcon([System.Drawing.Icon]$src) {
-    $bmp = (New-Object System.Drawing.Icon($src, 32, 32)).ToBitmap()
-    $gray = New-Object System.Drawing.Bitmap($bmp.Width, $bmp.Height)
-    $g = [System.Drawing.Graphics]::FromImage($gray)
-    $cm = New-Object System.Drawing.Imaging.ColorMatrix
-    $cm.Matrix00 = 0.3; $cm.Matrix01 = 0.3; $cm.Matrix02 = 0.3
-    $cm.Matrix10 = 0.59; $cm.Matrix11 = 0.59; $cm.Matrix12 = 0.59
-    $cm.Matrix20 = 0.11; $cm.Matrix21 = 0.11; $cm.Matrix22 = 0.11
-    $cm.Matrix33 = 0.75; $cm.Matrix44 = 1
-    $ia = New-Object System.Drawing.Imaging.ImageAttributes
-    $ia.SetColorMatrix($cm)
-    $g.DrawImage($bmp, (New-Object System.Drawing.Rectangle(0, 0, $bmp.Width, $bmp.Height)), 0, 0, $bmp.Width, $bmp.Height, 'Pixel', $ia)
-    $g.Dispose()
-    return [System.Drawing.Icon]::FromHandle($gray.GetHicon())
+function Read-TrayIcon([string]$name) {
+    $file = Join-Path $Utils $name
+    if (-not (Test-Path -LiteralPath $file)) { return [System.Drawing.SystemIcons]::Application }
+    # from memory: a file handle on the icon would block updates
+    return (New-Object System.Drawing.Icon((New-Object System.IO.MemoryStream(,[IO.File]::ReadAllBytes($file))), [System.Windows.Forms.SystemInformation]::SmallIconSize))
 }
 function Update-TrayIcon {
     if (-not $script:TrayIcon -or -not $script:TrayIconOff) { return }
@@ -4078,10 +4243,8 @@ function Update-TrayIcon {
 
 try {
     $ni = New-Object System.Windows.Forms.NotifyIcon
-    $icoFile = Join-Path $Utils 'zarpet.ico'
-    if (Test-Path -LiteralPath $icoFile) { $script:TrayIconOn = New-Object System.Drawing.Icon((New-Object System.IO.MemoryStream(,[IO.File]::ReadAllBytes($icoFile)))) }
-    else { $script:TrayIconOn = [System.Drawing.SystemIcons]::Application }
-    try { $script:TrayIconOff = New-GrayIcon $script:TrayIconOn } catch { $script:TrayIconOff = $null }
+    $script:TrayIconOn = Read-TrayIcon 'zarpet.ico'
+    $script:TrayIconOff = Read-TrayIcon 'zarpet-off.ico'
     $ni.Icon = $script:TrayIconOn
     $ni.Text = 'ZarpetP3R'
     $menu = New-Object System.Windows.Forms.ContextMenuStrip
@@ -4136,6 +4299,7 @@ $ui.VerLocal.Text = $LocalVersion
 
 try { Remove-StrategyRunCopies } catch { }
 try { $u = Read-UserList; $null = Write-UserList $u.Custom $u.Enabled } catch { Write-Log ('Списки: ' + $_.Exception.Message) }
+try { Update-CustomStrategies } catch { Write-Log ('Автосписок: ' + $_.Exception.Message) }
 $ui.BldBlob.ItemsSource = @(Get-BlobNames)
 $strategies = Refresh-StrategyLists
 $preselect = Get-InstalledStrategy
@@ -4214,6 +4378,48 @@ if ($SelfTest) {
         foreach ($r in $fake.Sorted) { $null = New-TuneRow $r 1 $true }
     }
     $steps['меню трея'] = { Update-TrayMenu; Update-TrayIcon }
+    $steps['значок паузы: рисунок, а не шум'] = {
+        if ([object]::ReferenceEquals($script:TrayIconOff, [System.Drawing.SystemIcons]::Application)) { throw 'нет zarpet-off.ico' }
+        $b = $script:TrayIconOff.ToBitmap()
+        $mid = $b.GetPixel([int]($b.Width * 0.27), [int]($b.Height / 2)); $corner = $b.GetPixel(0, 0)
+        if ($corner.A -gt 40) { throw "угол непрозрачный: $corner" }
+        if ($mid.R -lt 180 -or $mid.R -ne $mid.G -or $mid.G -ne $mid.B) { throw "внутри не светло-серый: $mid" }
+    }
+    $steps['память и сеть: вызовы Windows'] = {
+        $a = [ZarpetP3R.Shell]::NetStamp([string[]]@('explorer', 'powershell'))
+        if ($a -notmatch 'powershell') { throw "не видит свой процесс: $a" }
+        if ($a -ne [ZarpetP3R.Shell]::NetStamp([string[]]@('explorer', 'powershell'))) { throw 'отпечаток сети меняется сам по себе' }
+        [ZarpetP3R.Shell]::ReleaseMemory()
+        Write-Output "      $a"
+    }
+    $steps['автосписок'] = {
+        $keep = @($AutoListFile, $AutoListMode, $UserExcludeFile)
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ('zp3r-auto-' + [guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $dir
+        try {
+            $script:AutoListFile = Join-Path $dir 'auto.txt'; $script:AutoListMode = Join-Path $dir 'mode.txt'; $script:UserExcludeFile = Join-Path $dir 'ex.txt'
+            if (-not (Get-AutoListOn)) { throw 'без файла должен быть включён' }
+            Set-AutoList $false
+            if (Get-AutoListOn) { throw 'не выключился' }
+            Set-AutoList $true
+            $script:AutoKnown = $null
+            Watch-AutoList
+            [IO.File]::WriteAllText($script:AutoListFile, "one.example`ntwo.example`n")
+            Watch-AutoList
+            if ($ui.LogBox.Text -notmatch 'one\.example, two\.example') { throw 'новые сайты не замечены' }
+            Load-AutoList
+            if ($ui.AutoDomains.Items.Count -ne 2 -or $ui.AutoDomains.Items[0] -ne 'two.example') { throw 'список не показан' }
+            $ui.AutoDomains.SelectedIndex = 0
+            Move-AutoToExclude
+            if ((@(Read-AutoList) -join ',') -ne 'one.example') { throw 'сайт не убран: ' + (@(Read-AutoList) -join ',') }
+            if (@([IO.File]::ReadAllLines($script:UserExcludeFile)) -notcontains 'two.example') { throw 'сайта нет в исключениях' }
+        } finally {
+            $script:AutoListFile = $keep[0]; $script:AutoListMode = $keep[1]; $script:UserExcludeFile = $keep[2]
+            $script:AutoKnown = $null; $script:PresetLoading = $false
+            Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+            Load-ListsPanel
+        }
+    }
     $steps['обновления: кнопка в шапке сразу спрашивает'] = {
         $keep = $script:Release
         $ui.NavLaunch.IsChecked = $true

@@ -108,6 +108,19 @@ start "zapret: %~n0" /min "%BIN%winws2.exe" --wf-tcp-out=80,443,2053,2083,2087,2
 --lua-desync=hostfakesplit:host=mail.ru:tcp_ts=-600000:repeats=5 ^
 --new ^
 
+--name="Auto TLS" ^
+--filter-tcp=%AutoListTCP% ^
+%AutoListOptions% ^
+--import=h ^
+--payload=tls_client_hello ^
+--lua-desync=fake:blob=tls_sochi_park:tcp_ts=-600000:repeats=5 ^
+--lua-desync=fake:blob=stun2:tcp_ts=-600000:repeats=5 ^
+--lua-desync=hostfakesplit:host=mail.ru:tcp_ts=-600000:repeats=5 ^
+--payload=http_req ^
+--lua-desync=fake:blob=tls_sochi_park:tcp_ts=-600000:repeats=5 ^
+--lua-desync=hostfakesplit:host=mail.ru:tcp_ts=-600000:repeats=5 ^
+--new ^
+
 --name="GameFilter TCP" ^
 --filter-tcp=%GameFilterTCP% ^
 --ipset="%LISTS%ipset-all.txt" ^

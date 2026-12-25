@@ -10,6 +10,7 @@ service-tmp-*.bat
 utils/test results/
 utils/watchdog.txt
 utils/sound.txt
+utils/autolist.txt
 utils/vpn.txt
 utils/vpn_paused.txt
 utils/networks.json

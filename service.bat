@@ -154,7 +154,22 @@ if not exist "%LISTS_PATH%list-exclude-user.txt" (
     echo domain.example.abc>"%LISTS_PATH%list-exclude-user.txt"
 )
 
+call :auto_list_status
 exit /b
+
+
+:: AUTO LIST ===========================
+:: Profile "Auto TLS" of the strategies: winws2 adds blocked sites to list-auto-user.txt by itself.
+:: Both launch paths resolve the list from bin. Port 12 = the profile is off.
+:auto_list_status
+set "AutoListTCP=80,443"
+set "AutoListOptions=--hostlist-auto=..\lists\list-auto-user.txt --hostlist-auto-fail-threshold=2"
+findstr /i /x /c:"mode=off" "%~dp0utils\autolist.txt" >nul 2>&1
+if not errorlevel 1 (
+    set "AutoListTCP=12"
+    set "AutoListOptions="
+)
+exit /b 0
 
 
 :: TCP ENABLE ==========================
@@ -322,6 +337,7 @@ set "LISTS_PATH=%~dp0lists\"
 :: Parsing args
 call :game_switch_status
 call :youtube_ws_status
+call :auto_list_status
 set "args=--chdir"
 set "capture=0"
 set QUOTE="
@@ -353,6 +369,8 @@ for /f "usebackq tokens=*" %%a in ("!selectedFile!") do (
         set "line=!line:%%GameFilterUDP%%=%GameFilterUDP%!"
         set "line=!line:%%YoutubeWSOptions%%=%YoutubeWSOptions%!"
         set "line=!line:%%YoutubeWSProfile%%=%YoutubeWSProfile%!"
+        set "line=!line:%%AutoListTCP%%=%AutoListTCP%!"
+        set "line=!line:%%AutoListOptions%%=%AutoListOptions%!"
         set "args=!args! !line!"
     )
 )

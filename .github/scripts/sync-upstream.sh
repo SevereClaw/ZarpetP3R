@@ -27,6 +27,9 @@ work=$(mktemp -d)
 git -c advice.detachedHead=false clone -q --depth 1 --branch "$latest" "https://github.com/$UP" "$work/new"
 git -c advice.detachedHead=false clone -q --depth 1 --branch "$base" "https://github.com/$UP" "$work/old"
 
+# our "Auto TLS" profile sits in every strategy: take it out for the merge, put it back after
+pwsh -NoProfile -File .github/scripts/auto-profile.ps1 -Remove
+
 # the same set of files upstream puts into its release zip
 bundle() { (cd "$1" && { find bin lua lists utils -type f 2>/dev/null; ls -1 -- *.bat; } | sort -u); }
 bundle "$work/new" > "$work/new.txt"
@@ -74,6 +77,8 @@ while IFS= read -r f; do
     git rm -q -- "$f"; removed+=("$f")
   fi
 done < "$work/old.txt"
+
+if [ "${#conflicts[@]}" -eq 0 ]; then pwsh -NoProfile -File .github/scripts/auto-profile.ps1; fi
 
 newver="$latest-p5r.1"
 sed -i -E "s/^set \"LOCAL_VERSION=[^\"]*\"/set \"LOCAL_VERSION=$newver\"/" service.bat
