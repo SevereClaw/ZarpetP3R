@@ -14,6 +14,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------- bootstrap
+function MM([string]$t) { if ($env:ZP3R_MEM) { $p=[Diagnostics.Process]::GetCurrentProcess(); $h0=[GC]::GetTotalMemory($false)/1MB; [IO.File]::AppendAllText($env:ZP3R_MEM, ("{0,-22} private {1,4:N0} ws {2,4:N0} heap {3,4:N0} g0 {4} g1 {5} g2 {6}`r`n" -f $t,($p.PrivateMemorySize64/1MB),($p.WorkingSet64/1MB),$h0,[GC]::CollectionCount(0),[GC]::CollectionCount(1),[GC]::CollectionCount(2))) } }
+MM 'start'
 $Root  = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $Bin   = Join-Path $Root 'bin'
 $Lists = Join-Path $Root 'lists'
@@ -141,6 +143,7 @@ if (-not (Test-Path -LiteralPath $AutoTuneLib)) {
     exit 1
 }
 . $AutoTuneLib
+MM 'libs, wpf'
 
 # ---------------------------------------------------------------- XAML
 $xaml = @'
@@ -1288,6 +1291,7 @@ try {
     exit 1
 }
 
+MM 'xaml'
 $ui = @{}
 foreach ($m in [regex]::Matches($xaml, 'x:Name="([^"]+)"')) {
     $n = $m.Groups[1].Value
@@ -1366,6 +1370,7 @@ function Play-Sfx([string]$name) {
 }
 Load-Sfx
 
+MM 'sfx'
 # ---------------------------------------------------------------- log / toast / confirm
 $LogDir = Join-Path $Utils 'logs'
 function Write-Log([string]$text) {
@@ -3349,6 +3354,7 @@ $window.Dispatcher.Add_UnhandledException({
     $_.Handled = $true
 })
 
+MM 'functions'
 # ---------------------------------------------------------------- timers
 $jobTimer = New-Object System.Windows.Threading.DispatcherTimer
 $jobTimer.Interval = [TimeSpan]::FromMilliseconds(150)
@@ -3714,7 +3720,7 @@ function Test-NetDirty {
 $script:MemNext = (Get-Date).AddSeconds(40)
 function Clear-Memory {
     $script:MemNext = (Get-Date).AddMinutes(10)
-    try { [ZarpetP3R.Shell]::ReleaseMemory() } catch { }
+    MM 'before release'; try { [ZarpetP3R.Shell]::ReleaseMemory() } catch { }; MM 'after release'
 }
 
 function Start-VpnDetect {
@@ -4290,6 +4296,7 @@ $updTimer.Interval = [TimeSpan]::FromHours(6)
 $updTimer.Add_Tick({ if ((Get-ZUpdateMode $UpdFile) -ne 'off' -and $script:Jobs.Count -eq 0) { Check-Version 'timer' } })
 $updTimer.Start()
 
+MM 'tray'
 # ---------------------------------------------------------------- init
 $ErrorActionPreference = 'Continue'
 try { Ensure-UserLists } catch { }
@@ -4307,13 +4314,16 @@ if (-not $preselect) { $preselect = Get-ManualStrategy }
 if ($preselect -and ($strategies -contains $preselect)) { $ui.StrategyList.SelectedItem = $preselect }
 elseif ($strategies.Count) { $ui.StrategyList.SelectedIndex = 0 }
 
+MM 'before settings'
 $script:LastTsRow = $null
 Load-Settings
+MM 'settings'
 Update-BackupInfo
 Refresh-Status -Full
 Write-Log "Готов. Стратегий найдено: $($strategies.Count). Папка: $Root"
 if ($Root -match '[а-яА-ЯёЁ]') { Write-Log 'Внимание: в пути есть кириллица — если обход не работает, перенесите папку в C:\zapret' }
 
+MM 'init done'
 $script:SessionStarted = $false
 function Start-Session {
     if ($script:SessionStarted) { return }
