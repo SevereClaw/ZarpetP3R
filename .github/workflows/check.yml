@@ -45,6 +45,12 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File tests\doh-ci.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: GUI memory in the tray
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\memory-ci.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build EXE and zip
         shell: pwsh
         run: ./launcher/build.ps1
